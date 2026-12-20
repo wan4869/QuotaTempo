@@ -1,0 +1,47 @@
+native/target/
+bin/
+obj/
+artifacts/
+TestResults/
+.vs/
+.vscode/
+*.user
+*.suo
+work/
+outputs/
+task_plan.md
+findings.md
+progress.md
+*.log
+*.db
+*.db-shm
+*.db-wal
+Thumbs.db
+.DS_Store
+
+# Local account material and distributable archives are not source files.
+.codex/
+.codex-guardian/
+auth.json
+.env
+.env.local
+account-profiles.json
+token-record-cache-*.json
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.zip
+
+# Local compiler discovery and runtime state
+native/toolchain.local.txt
+quota-history*.jsonl
+notification-decisions*.jsonl
+account-token-*.json
+window-state.json
+*.dmp
+*.pdb
+*.exe
+*.dll
+
+# Unused local reference image, outside the shipped UI
+src/CodexGuardian.App/Assets/quota-mark.png
