@@ -1,0 +1,536 @@
+using System.Configuration;
+using System.Data;
+using System.Windows;
+using System.Drawing;
+using Forms = System.Windows.Forms;
+using CodexGuardian.Core;
+using CodexGuardian.Providers;
+
+namespace CodexGuardian.App;
+
+/// <summary>
+/// Interaction logic for App.xaml
+/// </summary>
+public partial class App : System.Windows.Application, IDisposable
+{
+    private bool _returnToWidget;
+    private bool _openingFromWidget;
+    private System.IO.StreamWriter? _residentOutput;
+    private string? _lastResidentState;
+    private bool _monitorReady;
+    private int _idleTicks;
+    private Forms.NotifyIcon? _trayIcon;
+    private TrayPanelWindow? _trayPanel;
+    private MiniQuotaWindow? _miniWindow;
+    private HiddenWidgetHandle? _hiddenHandle;
+    private bool _transitioning;
+    private int _panelTransitionVersion;
+    private bool _panelRequested;
+    private Icon? _quotaIcon;
+    private readonly System.Windows.Threading.DispatcherTimer _trayTimer=new() {Interval=TimeSpan.FromSeconds(1)};
+    private DashboardWindow? _dashboardWindow;
+    private DashboardWindow.InitialRead? _initialRead;
+    private SettingsWindow? _settingsWindow;
+    private string? _trayDrawingKey;
+    private string? _floatingLanguage;
+    private Mutex? _singleInstanceMutex;
+    private Icon? _applicationIcon;
+    private System.Windows.Controls.ContextMenu? _trayMenu;
+
+    public GuardianSettingsStore SettingsStore { get; } = new();
+    public DailyBudgetService DailyBudget {get;}=new();
+    public AutoPauseService AutoPause {get;}=new();
+    public TaskShutdownService TaskShutdown {get;}=new();
+    private readonly SemaphoreSlim _settingsUpdate=new(1,1);
+    public async Task ApplyAutoPauseRulesAsync(AutoPauseRules rules)
+    {
+        await _settingsUpdate.WaitAsync();
+        try
+        {
+            var updated=Settings with {AutoPause=rules};
+            await SettingsStore.SaveAsync(updated);Settings=updated;
+            AutoPause.Configure(rules.Enabled);UpdateTray();
+        }
+        finally{_settingsUpdate.Release();}
+    }
+    public async Task MarkAutoPauseScheduleAsync(DateTimeOffset? at)
+    {
+        await _settingsUpdate.WaitAsync();
+        try
+        {
+            var updated=Settings with {AutoPauseCompletedSchedule=at};
+            await SettingsStore.SaveAsync(updated);Settings=updated;
+        }
+        finally{_settingsUpdate.Release();}
+    }
+    public async Task<GuardianSettings> SaveSettingsAsync(GuardianSettings settings)
+    {
+        await _settingsUpdate.WaitAsync();
+        try
+        {
+            // Monitoring is applied by its explicit arming flow; an older settings window cannot re-enable it.
+            var updated=settings with {AutoPause=Settings.AutoPause,AutoPauseCompletedSchedule=Settings.AutoPauseCompletedSchedule,
+                DashboardPinned=Settings.DashboardPinned,QuickPanelPinned=Settings.QuickPanelPinned,UsagePlans=Settings.UsagePlans};
+            await SettingsStore.SaveAsync(updated);Settings=updated;return updated;
+        }
+        finally{_settingsUpdate.Release();}
+    }
+    public GuardianSettings Settings { get; private set; } = new();
+
+    public bool ReceiptBatchMuted=>_miniWindow?.ReceiptBatchMuted==true;
+    public void SetReceiptBatchMuted(bool muted)=>_miniWindow?.SetReceiptBatchMuted(muted);
+    public bool IsShuttingDown { get; private set; }
+    public bool IsMainWindowHiddenByUser { get; private set; }
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        _singleInstanceMutex = new Mutex(initiallyOwned: true, "Local\\CodexQuotaDesk.App", out var isFirstInstance);
+        if (!isFirstInstance)
+        {
+            Shutdown();
+            return;
+        }
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        var mode=Environment.GetEnvironmentVariable("QT_PANEL");
+        _returnToWidget=e.Args.Contains("--ui-host") && mode is not null;
+        var dashboard=mode is "dashboard" or "settings" || e.Args.Contains("--dashboard",StringComparer.OrdinalIgnoreCase);
+        if(dashboard && mode!="settings")_initialRead=new();
+        Settings = SettingsStore.Load();
+        var commands=_returnToWidget ? new System.IO.StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8) : null;
+        var initialQuota=_returnToWidget ? AutoPause.RestoreObservation(Settings.AutoPause,commands?.ReadLine()) : null;
+        Localization.Apply(Settings.LanguageCode);
+        _floatingLanguage=Localization.LanguageCode;
+        if(!_returnToWidget && Settings.FollowCodex)FollowCodexRegistration.TryApply(true);
+
+        MainWindow = new MainWindow();
+        if(initialQuota is not null)((MainWindow)MainWindow).ViewModel.RestoreDisplay(initialQuota,
+            mode=="quick" && Environment.GetEnvironmentVariable("QT_FRESH")=="1");
+        _miniWindow=new MiniQuotaWindow(this,(MainWindow)MainWindow);
+        _openingFromWidget=_returnToWidget && mode=="quick";
+        _miniWindow.ShowDocked(_openingFromWidget);
+        if(_returnToWidget && Environment.GetEnvironmentVariable("QT_MUTED")=="1")SetReceiptBatchMuted(true);
+        if(_returnToWidget && Environment.GetEnvironmentVariable("QT_HIDDEN")=="1")HideMainWindow();
+        if(mode=="quick")Dispatcher.BeginInvoke(ExpandQuickPanel);
+        else if(mode=="settings")Dispatcher.BeginInvoke(()=>ShowSettings());
+        else if(dashboard)Dispatcher.BeginInvoke(ShowDashboard);
+
+        if(commands is not null)
+        {
+            _residentOutput=new System.IO.StreamWriter(Console.OpenStandardOutput(),new System.Text.UTF8Encoding(false)){AutoFlush=true};
+            PublishResidentState();
+            _=Task.Run(()=>ReadResidentCommandsAsync(commands));
+        }
+        else
+        {
+            _trayMenu = CreateTrayMenu();
+
+            _applicationIcon = string.IsNullOrWhiteSpace(Environment.ProcessPath)
+                ? null
+                : Icon.ExtractAssociatedIcon(Environment.ProcessPath);
+            _trayIcon = new Forms.NotifyIcon
+            {
+                Icon = _applicationIcon ?? SystemIcons.Information,
+                Text = Localization.Text("TrayTooltip"),
+                Visible = true,
+            };
+            _trayIcon.MouseClick += (_, args) =>
+            {
+                if(args.Button==Forms.MouseButtons.Left)Dispatcher.BeginInvoke(ToggleMainWindowVisibility);
+                else if(args.Button==Forms.MouseButtons.Right)Dispatcher.BeginInvoke(()=>{if(_trayMenu is { } menu){menu.Placement=System.Windows.Controls.Primitives.PlacementMode.MousePoint;menu.IsOpen=true;}});
+            };
+        }
+        CodexAppServerConnection.Shared.Updated += AppServer_Updated;
+        TaskShutdown.CountdownStarted+=()=>TaskShutdownPanel.ShowCountdown(TaskShutdown);
+        _trayTimer.Tick+=async (_,_)=>
+        {
+            if(CostDisplay.RefreshDue)_=RefreshRatesOnScheduleAsync();
+            await ((MainWindow)MainWindow).ViewModel.RefreshLiveUsageAsync(Settings.HighResponseTokenThreshold);
+            if(!IsShuttingDown){UpdateTray();if(TaskShutdown.Enabled)await TaskShutdown.CheckAsync(((MainWindow)MainWindow).ViewModel.Conversations.Select(c=>c.Session).ToArray(),DateTimeOffset.UtcNow);}
+            if(_returnToWidget && !IsShuttingDown)TryReturnToWidget();
+        };_trayTimer.Start();
+        _=RefreshRatesOnScheduleAsync();
+        Dispatcher.BeginInvoke(async ()=>
+        {
+            await ((MainWindow)MainWindow).StartMonitoringAsync();
+            _monitorReady=true;
+        });
+        if(e.Args.Contains("--tray-panel",StringComparer.OrdinalIgnoreCase)) Dispatcher.BeginInvoke(ShowMainWindow);
+    }
+
+    private void TryReturnToWidget()
+    {
+        if(!_monitorReady || _dashboardWindow?.IsVisible==true || _settingsWindow is not null ||
+           _trayPanel?.IsVisible==true || _panelRequested || _transitioning || _trayMenu?.IsOpen==true ||
+           _miniWindow?.HasVisibleReceipt==true || _miniWindow?.IsSnapping==true ||
+           TaskShutdown.Enabled || AutoPause.Busy || _settingsUpdate.CurrentCount==0 ||
+           MainWindow is not MainWindow monitor || monitor.ViewModel.IsRefreshing ||
+           Windows.Cast<Window>().Any(w=>w.IsVisible && w!=_miniWindow && w!=_hiddenHandle))
+        { _idleTicks=0;return; }
+        if(++_idleTicks<2)return;
+        PublishResidentState();
+        Environment.SetEnvironmentVariable("QT_EXIT",IsMainWindowHiddenByUser?"74":"73");
+        RequestExit();
+    }
+
+    private static QuotaHistoryEntry? Observation(QuotaSnapshot? snapshot)=>snapshot is null ? null : new QuotaHistoryEntry(
+        snapshot.CapturedAt,snapshot.FiveHour?.RemainingPercent,snapshot.Weekly?.RemainingPercent,
+        snapshot.FiveHour?.ResetsAt,snapshot.Weekly?.ResetsAt,snapshot.Source,
+        snapshot.FiveHourCapturedAt,snapshot.WeeklyCapturedAt,snapshot.Buckets,snapshot.ResetCreditsAvailable,snapshot.AccountScope)
+        {ExtraCredits=snapshot.ExtraCredits,ExtraCreditsObservedAt=snapshot.ExtraCreditsObservedAt};
+
+    private void PublishResidentState(string? ack=null)
+    {
+        if(_openingFromWidget || _residentOutput is null || IsShuttingDown || MainWindow is not MainWindow monitor)return;
+        var snapshot=monitor.ViewModel.LatestSnapshot;
+        var state=System.Text.Json.JsonSerializer.Serialize(new {
+            Panel=true,Ack=ack,Hidden=IsMainWindowHiddenByUser,Muted=ReceiptBatchMuted,Low=AutoPause.Low,
+            Previous=Observation(AutoPause.Previous),Snapshot=Observation(snapshot),
+            Failed=snapshot?.RefreshFailed??_monitorReady,
+            Display=new{Settings.TrayQuota,Settings.TrayIconStyle,Settings.LowQuotaThreshold}
+        });
+        if(ack is null && state==_lastResidentState)return;
+        try{_residentOutput.WriteLine(state);_lastResidentState=state;}
+        catch(System.IO.IOException){Dispatcher.BeginInvoke(RequestExit);}
+    }
+
+    private async Task ReadResidentCommandsAsync(System.IO.StreamReader reader)
+    {
+        using(reader)
+        {
+            try
+            {
+                while(await reader.ReadLineAsync().ConfigureAwait(false) is {} command)
+                {
+                    if(Dispatcher.HasShutdownStarted)return;
+                    await Dispatcher.InvokeAsync(()=>
+                    {
+                        if(IsShuttingDown)return;
+                        _idleTicks=0;
+                        switch(command)
+                        {
+                            case "toggle": ToggleMainWindowVisibility();break;
+                            case "dashboard": ShowDashboard();break;
+                            case "settings": ShowSettings();break;
+                            case "exit": RequestExit();return;
+                        }
+                        PublishResidentState(command);
+                    });
+                }
+            }
+            catch(Exception ex) when(ex is System.IO.IOException or OperationCanceledException){ }
+        }
+        if(!Dispatcher.HasShutdownStarted)_=Dispatcher.BeginInvoke(RequestExit);
+    }
+
+    private void AppServer_Updated()=>Dispatcher.BeginInvoke(async ()=>await ((MainWindow)MainWindow).RefreshFromTrayAsync());
+
+    public void ShowMainWindow()
+    {
+        if(MainWindow is not MainWindow monitor) return;
+        IsMainWindowHiddenByUser=false;
+        StopTransition();
+        _trayPanel?.Dismiss();
+        _hiddenHandle?.Hide();
+        _miniWindow?.ShowDocked();
+        PublishResidentState();
+    }
+    private void StopTransition()
+    {
+        _panelTransitionVersion++;
+        _panelRequested=false;
+        _transitioning=false;
+        _openingFromWidget=false;
+        if(_miniWindow is not null)WindowTransition.Cancel(_miniWindow);
+        if(_trayPanel is not null)WindowTransition.Cancel(_trayPanel);
+    }
+    public async void ToggleQuickPanel()=>await SetQuickPanelExpandedAsync(_transitioning ? !_panelRequested : _trayPanel?.IsVisible!=true);
+    public async void ExpandQuickPanel()=>await SetQuickPanelExpandedAsync(true);
+    public async void CollapseQuickPanel()=>await SetQuickPanelExpandedAsync(false);
+    private async Task SetQuickPanelExpandedAsync(bool expanded)
+    {
+        _panelRequested=expanded;
+        if(_transitioning)return;
+        if(MainWindow is not MainWindow monitor || _miniWindow is null)return;
+        _transitioning=true;
+        var transitionVersion=_panelTransitionVersion;
+        try
+        {
+            while(_panelRequested!=(_trayPanel?.IsVisible==true))
+            {
+                if(IsMainWindowHiddenByUser)break;
+                if(_panelRequested)
+                {
+                    _trayPanel ??= new TrayPanelWindow(this,monitor);
+                    if(!_openingFromWidget)await WindowTransition.AnimateAsync(_miniWindow,false,Settings.ReduceMotion);
+                    if(transitionVersion!=_panelTransitionVersion)break;
+                    if(IsMainWindowHiddenByUser)break;
+                    if(!_panelRequested){_miniWindow.ShowDocked();break;}
+                    var anchor=_openingFromWidget ? Environment.GetEnvironmentVariable("QT_ANCHOR") : null;
+                    _miniWindow.Hide();_trayPanel.ShowBelow(_miniWindow,true,anchor);
+                    _openingFromWidget=false;
+                    PublishResidentState();
+                    await WindowTransition.AnimateAsync(_trayPanel,true,Settings.ReduceMotion);
+                    if(transitionVersion!=_panelTransitionVersion)break;
+                    System.Windows.Input.Mouse.Synchronize();
+                }
+                else
+                {
+                    await WindowTransition.AnimateAsync(_trayPanel!,false,Settings.ReduceMotion);
+                    if(transitionVersion!=_panelTransitionVersion)break;
+                    if(IsMainWindowHiddenByUser)break;
+                    if(!_returnToWidget)_miniWindow.MatchCollapseButton(_trayPanel!.CollapseButtonCenter);
+                    _trayPanel!.Dismiss();_miniWindow.ShowDocked(true);
+                    await WindowTransition.AnimateAsync(_miniWindow,true,Settings.ReduceMotion);
+                    if(transitionVersion!=_panelTransitionVersion)break;
+                    System.Windows.Input.Mouse.Synchronize();
+                }
+            }
+        }
+        finally{if(transitionVersion==_panelTransitionVersion)_transitioning=false;}
+    }
+    public void HideMainWindow()
+    {
+        IsMainWindowHiddenByUser=true;
+        StopTransition();
+        _trayPanel?.Dismiss();
+        _miniWindow?.Hide();
+        if(_miniWindow is { } mini)
+        {
+            mini.HideReceiptWithWidget();
+            _hiddenHandle??=new HiddenWidgetHandle(ShowMainWindow);
+            _hiddenHandle.ShowFrom(mini,Settings.ReduceMotion);
+        }
+        PublishResidentState();
+    }
+    public void ToggleMainWindowVisibility()
+    {
+        if(_miniWindow?.IsVisible==true || _trayPanel?.IsVisible==true) HideMainWindow();else ShowMainWindow();
+    }
+    public async Task<bool> SavePinAsync(bool dashboard,bool pinned)
+    {
+        await _settingsUpdate.WaitAsync();
+        try
+        {
+            var next=dashboard ? Settings with {DashboardPinned=pinned} : Settings with {QuickPanelPinned=pinned};
+            await SettingsStore.SaveAsync(next);
+            Settings=next;
+            return true;
+        }
+        catch(Exception ex) when(ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            System.Windows.MessageBox.Show("无法保存置顶状态，请检查设置文件是否可写。","QuotaTempo",MessageBoxButton.OK,MessageBoxImage.Warning);
+            return false;
+        }
+        finally { _settingsUpdate.Release(); }
+    }
+    public void UpdateTray()
+    {
+        _miniWindow?.RefreshView();
+        if(_returnToWidget)
+        {
+            _trayPanel?.RefreshView();
+            PublishResidentState();
+            return;
+        }
+        if(_trayIcon is null || MainWindow is not MainWindow monitor) return;
+        var snapshot=monitor.ViewModel.LatestSnapshot;var now=DateTimeOffset.UtcNow;
+        var selected=snapshot is null ? null : QuotaDisplayPolicy.Select(snapshot,Settings.TrayQuota,now);
+        var stale=snapshot is null || snapshot.RefreshFailed || QuotaSnapshot.GetFreshness(snapshot.CapturedAt,now)!=DataFreshness.Fresh;
+        var percent=selected?.Window.RemainingPercent;
+        var time=selected is null ? null : QuotaPacing.TimeRemaining(selected.Window,now);
+        var color=stale ? Color.Gray : percent<=Settings.LowQuotaThreshold ? Color.FromArgb(208,66,66)
+            : time is { } remaining && percent<remaining ? Color.FromArgb(209,143,34) : Color.FromArgb(22,150,123);
+        var drawingKey=$"{Settings.TrayIconStyle}:{percent}:{(int)(time??0)}:{color.ToArgb()}:{stale}";
+        if(drawingKey!=_trayDrawingKey)
+        {
+        _trayDrawingKey=drawingKey;
+        using var bitmap=new Bitmap(32,32);
+        using(var graphics=Graphics.FromImage(bitmap))
+        {
+            graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var track=new Pen(Color.FromArgb(125,140,150),3);using var fill=new Pen(color,3);
+            if(Settings.TrayIconStyle=="Percent")
+            {
+                using var font=new Font("Segoe UI",percent==100 ? 13 : 16,System.Drawing.FontStyle.Bold,GraphicsUnit.Pixel);
+                using var brush=new SolidBrush(color);using var format=new StringFormat {Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center};
+                graphics.DrawString(percent?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "?",font,brush,new RectangleF(0,0,32,32),format);
+            }
+            else if(Settings.TrayIconStyle=="Bars")
+            {
+                graphics.DrawLine(track,4,11,28,11);graphics.DrawLine(track,4,22,28,22);
+                graphics.DrawLine(fill,4,11,4+24*(percent??0)/100f,11);
+                graphics.DrawLine(fill,4,22,4+24*(float)(time??0)/100f,22);
+            }
+            else
+            {
+                graphics.DrawEllipse(track,3,3,26,26);graphics.DrawEllipse(track,10,10,12,12);
+                if(percent is >0) graphics.DrawArc(fill,3,3,26,26,-90,percent.Value*3.6f);
+                if(time is >0) graphics.DrawArc(fill,10,10,12,12,-90,(float)time.Value*3.6f);
+            }
+            if(stale) {using var brush=new SolidBrush(Color.DarkOrange);graphics.FillEllipse(brush,23,23,8,8);}
+        }
+        var handle=bitmap.GetHicon();Icon next;
+        try {using var native=Icon.FromHandle(handle);next=(Icon)native.Clone();}
+        finally {DestroyIcon(handle);}
+        _trayIcon.Icon=next;_quotaIcon?.Dispose();_quotaIcon=next;
+        }
+        var label=selected is null ? Localization.Pick("QuotaTempo · 暂无额度","QuotaTempo · No quota") : $"{"QuotaTempo"} {selected.Window.RemainingPercent}% · {(selected.Window.WindowMinutes==300 ? Localization.Pick("5小时","5 hours") : selected.Window.WindowMinutes==10080 ? Localization.Pick("周额度","weekly") : selected.BucketName)}";
+        var tooltip=label+"\n"+(selected is null ? Localization.Pick("点击查看详情","Click for details") : ResetCountdown.Format(selected.Window.ResetsAt,now,Localization.IsChinese))+ (stale ? Localization.Pick(" · 数据待更新"," · Out of date") : "");
+        _trayIcon.Text=tooltip.Length>63 ? tooltip[..63] : tooltip;
+        _trayPanel?.RefreshView();
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr icon);
+
+    public void RequestExit()
+    {
+        IsShuttingDown = true;
+        MainWindow?.Close();
+        Shutdown();
+    }
+
+    public void ShowSettings(Window? requestedOwner = null)
+    {
+        
+        if(_settingsWindow is { } existing)
+        {
+            ShowDashboardWithSettings(existing);
+            return;
+        }
+        if(MainWindow is not MainWindow widget)return;
+        var dialog=new SettingsWindow(SettingsStore,Settings) {WindowStartupLocation=WindowStartupLocation.CenterScreen};
+        _settingsWindow=dialog;
+        dialog.Closed+=(_,_)=>
+        {
+            _settingsWindow=null;_dashboardWindow?.EndEmbeddedSettings(dialog);
+            if(dialog.SavedSettings is not { } saved)return;
+            Settings=saved;GlassAppearance.RefreshAll();Localization.Apply(saved.LanguageCode);widget.ApplySettings(saved);
+            RefreshLanguageViews();UpdateTray();
+        };
+        ShowDashboardWithSettings(dialog);
+    }
+
+    public void RefreshLanguageViews()
+    {
+        if(_floatingLanguage!=Localization.LanguageCode && MainWindow is MainWindow monitor && _miniWindow is {} mini)
+        {
+            _floatingLanguage=Localization.LanguageCode;
+            var showPanel=_trayPanel?.IsVisible==true;var showMini=mini.IsVisible;
+            var left=mini.Left;var top=mini.Top;
+            _trayPanel?.Dismiss();_trayPanel?.Close();_trayPanel=null;
+            mini.Close();_miniWindow=new MiniQuotaWindow(this,monitor);
+            if(IsMainWindowHiddenByUser)_hiddenHandle?.RefreshAppearance(_miniWindow);
+            if(showMini || showPanel){_miniWindow.ShowDocked();_miniWindow.Left=left;_miniWindow.Top=top;}
+            if(showPanel)
+            {
+                _trayPanel=new TrayPanelWindow(this,monitor);
+                _trayPanel.ShowBelow(_miniWindow);_miniWindow.Hide();
+            }
+        }
+        _dashboardWindow?.ApplyLanguage();RefreshTrayLocalization();UpdateTray();
+        if(_settingsWindow is {IsVisible:true} settings)settings.Activate();
+    }
+    public void RefreshEquivalentValues(){_dashboardWindow?.ApplyLanguage();_trayPanel?.RefreshView(force:true);_settingsWindow?.RefreshRateStatus();}
+    private async Task RefreshRatesOnScheduleAsync()
+    {
+        await CostDisplay.RefreshDailyAsync();
+        if(!IsShuttingDown)RefreshEquivalentValues();
+    }
+    public async Task SaveUsagePlansAsync(IReadOnlyList<CodexGuardian.Core.PlannedCodexUse> plans)
+    {
+        await _settingsUpdate.WaitAsync();
+        try
+        {
+            var settings=Settings with {UsagePlans=plans};
+            await SettingsStore.SaveAsync(settings);
+            Settings=settings;
+        }
+        finally{_settingsUpdate.Release();}
+    }
+
+    public void ShowDashboard()=>ShowDashboardWithSettings(null);
+
+    private void ShowDashboardWithSettings(SettingsWindow? initialSettings)
+    {
+        StopTransition();
+        if(!_returnToWidget && _trayPanel?.IsVisible==true)_miniWindow?.MatchCollapseButton(_trayPanel.CollapseButtonCenter);
+        _trayPanel?.Dismiss();
+        if(!IsMainWindowHiddenByUser)_miniWindow?.ShowDocked();
+        if (_dashboardWindow is null)
+        {
+            _dashboardWindow = new DashboardWindow(_initialRead);
+            _initialRead=null;
+            _dashboardWindow.Closed += (_, _) => _dashboardWindow = null;
+        }
+        if(initialSettings is not null)_dashboardWindow.ShowEmbeddedSettings(initialSettings);
+        if (_dashboardWindow.WindowState == WindowState.Minimized) _dashboardWindow.WindowState = WindowState.Normal;
+        _dashboardWindow.Show();
+        _dashboardWindow.Activate();
+    }
+
+    private System.Windows.Controls.ContextMenu CreateTrayMenu()
+    {
+        var menu=new System.Windows.Controls.ContextMenu{MinWidth=208,SnapsToDevicePixels=true,UseLayoutRounding=true};
+        if(_miniWindow is {} owner)GlassAppearance.ApplyMenuTheme(menu,owner);
+        void Add(string key,Action action){var item=new System.Windows.Controls.MenuItem{Header=Localization.Text(key),Icon=FluentIcons.Element(key switch {"TrayShow"=>"maximize","TrayTimeline"=>"context","TraySettings"=>"settings",_=>"close"})};item.Click+=(_,_)=>action();menu.Items.Add(item);}
+        Add("TrayShow",ToggleMainWindowVisibility);Add("TrayTimeline",ShowDashboard);Add("TraySettings",()=>ShowSettings());
+        menu.Items.Add(new System.Windows.Controls.Separator());Add("TrayExit",RequestExit);
+        menu.Opened+=(_,_)=>
+        {
+            ((System.Windows.Controls.MenuItem)menu.Items[0]).Header=Localization.Text(_miniWindow?.IsVisible==true || _trayPanel?.IsVisible==true ? "TrayHide" : "TrayShow");
+            if(_miniWindow is { } mini)GlassAppearance.ApplyMenuTheme(menu,mini);
+        };
+        return menu;
+    }
+
+    private void RefreshTrayLocalization()
+    {
+        var previous = _trayMenu;
+        _trayMenu = CreateTrayMenu();
+        if (_trayIcon is not null)
+        {
+            _trayIcon.Text = Localization.Text("TrayTooltip");
+        }
+        if(previous is not null)previous.IsOpen=false;
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        Dispose();
+        base.OnExit(e);
+    }
+
+    public void Dispose()
+    {
+        _residentOutput?.Dispose();_residentOutput=null;
+        _initialRead?.Dispose();_initialRead=null;
+        _trayTimer.Stop();
+        TaskShutdown.Dispose();AutoPause.Dispose();
+        DailyBudget.Dispose();
+        _settingsUpdate.Dispose();
+        CodexAppServerConnection.Shared.Updated-=AppServer_Updated;
+        CodexAppServerConnection.Shared.Dispose();
+        CodexThreadTitleProvider.CloseIndex();
+        _trayPanel?.Close();_trayPanel=null;
+        _hiddenHandle?.Close();_hiddenHandle=null;
+        _miniWindow?.Close();_miniWindow=null;
+        _quotaIcon?.Dispose();_quotaIcon=null;
+        if (_trayIcon is not null)
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+            _trayIcon = null;
+        }
+        
+        _applicationIcon?.Dispose();
+        _applicationIcon = null;
+        if(_trayMenu is not null)_trayMenu.IsOpen=false;
+        _trayMenu = null;
+        _singleInstanceMutex?.Dispose();
+        _singleInstanceMutex = null;
+        GC.SuppressFinalize(this);
+    }
+}
+
+

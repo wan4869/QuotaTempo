@@ -1,0 +1,1093 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:local="clr-namespace:CodexGuardian.App" xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="CodexGuardian.App.DashboardWindow" Title="{DynamicResource DashboardTitle}" Width="1120" Height="820" MinWidth="760" MinHeight="720" WindowStyle="None" AllowsTransparency="True" ResizeMode="CanResize" WindowStartupLocation="CenterScreen" Background="Transparent" Foreground="{DynamicResource GlassInk}" FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal" Typography.NumeralAlignment="Tabular" PreviewMouseWheel="Window_PreviewMouseWheel" Loaded="Window_Loaded" Closed="Window_Closed"><shell:WindowChrome.WindowChrome>
+    <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6" CornerRadius="24" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
+  </shell:WindowChrome.WindowChrome><Window.Resources>
+    <Style x:Key="TurnTableRow" TargetType="Expander">
+      <Setter Property="Template"><Setter.Value>
+          <ControlTemplate TargetType="Expander">
+            <Border BorderBrush="{DynamicResource GlassLine}" BorderThickness="0,0,0,1">
+              <StackPanel>
+                <ToggleButton IsChecked="{Binding IsExpanded,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}" Cursor="Hand"><ToggleButton.Template>
+                    <ControlTemplate TargetType="ToggleButton">
+                      <Border x:Name="Hover" Background="Transparent" Padding="0,7">
+                        <Grid>
+                          <ContentPresenter Content="{Binding Header,RelativeSource={RelativeSource AncestorType=Expander}}" Margin="0,0,24,0"/>
+                          <Path Data="M0,0 L4,4 L8,0" Stroke="{DynamicResource GlassMuted}" StrokeThickness="1.3" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+                      </Border>
+                      
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                          <Setter TargetName="Hover" Property="Background" Value="{DynamicResource GlassRaised}"/>
+                        </Trigger>
+                      </ControlTemplate.Triggers></ControlTemplate>
+                  </ToggleButton.Template>
+                  
+                </ToggleButton>
+                <ContentPresenter x:Name="Details" ContentSource="Content" Visibility="Collapsed" Margin="0,0,24,8"/>
+              </StackPanel>
+            </Border>
+            
+          <ControlTemplate.Triggers>
+              <Trigger Property="IsExpanded" Value="True">
+                <Setter TargetName="Details" Property="Visibility" Value="Visible"/>
+              </Trigger>
+            </ControlTemplate.Triggers></ControlTemplate>
+        </Setter.Value>
+        
+      </Setter>
+    </Style>
+    <Style TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource GlassInk}"/>
+    </Style>
+    <Style TargetType="Expander">
+      <Setter Property="Template"><Setter.Value>
+          <ControlTemplate TargetType="Expander">
+            <Border Background="{DynamicResource GlassCard}" CornerRadius="{DynamicResource CardRadius}">
+              <StackPanel>
+                <ToggleButton x:Name="HeaderSite" Content="{TemplateBinding Header}" IsChecked="{Binding IsExpanded,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}" Cursor="Hand" Foreground="{DynamicResource GlassInk}"><ToggleButton.Template>
+                    <ControlTemplate TargetType="ToggleButton">
+                      <Border Background="{DynamicResource GlassRaised}" CornerRadius="{DynamicResource CardRadius}" Padding="14,11">
+                        <Grid>
+                          <ContentPresenter VerticalAlignment="Center" Margin="0,0,28,0"/>
+                          <Path x:Name="Arrow" Data="M0,0 L4,4 L8,0" Stroke="{DynamicResource GlassMuted}" StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Center" RenderTransformOrigin=".5,.5"/>
+                        </Grid>
+                      </Border>
+                      
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                          <Setter TargetName="Arrow" Property="RenderTransform"><Setter.Value>
+                              <RotateTransform Angle="180"/>
+                            </Setter.Value>
+                            
+                          </Setter>
+                        </Trigger>
+                      </ControlTemplate.Triggers></ControlTemplate>
+                  </ToggleButton.Template>
+                  
+                </ToggleButton>
+                <ContentPresenter x:Name="ExpandSite" ContentSource="Content" Visibility="Collapsed" Margin="14,0,14,14"/>
+              </StackPanel>
+            </Border>
+            
+          <ControlTemplate.Triggers>
+              <Trigger Property="IsExpanded" Value="True">
+                <Setter TargetName="ExpandSite" Property="Visibility" Value="Visible"/>
+              </Trigger>
+            </ControlTemplate.Triggers></ControlTemplate>
+        </Setter.Value>
+        
+      </Setter>
+    </Style>
+    <Style TargetType="ProgressBar">
+      <Setter Property="MinHeight" Value="10"/>
+      <Setter Property="Template"><Setter.Value>
+          <ControlTemplate TargetType="ProgressBar">
+            <Grid>
+              <Border Background="{TemplateBinding Background}" CornerRadius="9"/>
+              <Grid x:Name="PART_Track">
+                <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}" CornerRadius="9"/>
+              </Grid>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+        
+      </Setter>
+    </Style>
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource GlassLine}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="CornerRadius" Value="{DynamicResource CardRadius}"/>
+      <Setter Property="Padding" Value="18"/>
+      <Setter Property="Effect" Value="{x:Null}"/>
+    </Style>
+    <Style x:Key="OverviewCard" TargetType="Border" BasedOn="{StaticResource Card}">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="CornerRadius" Value="{DynamicResource CardRadius}"/>
+      <Setter Property="Padding" Value="16"/>
+    </Style>
+    <Style x:Key="OverviewMetric" TargetType="Border">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource GlassLine}"/>
+      <Setter Property="BorderThickness" Value="0,0,1,0"/>
+      <Setter Property="Padding" Value="18,6"/>
+    </Style>
+    <Style TargetType="Button">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Background" Value="{DynamicResource GlassRaised}"/>
+      <Setter Property="Foreground" Value="{DynamicResource GlassInk}"/>
+      <Setter Property="Padding" Value="14,8"/>
+      <Setter Property="Margin" Value="6,0,0,0"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Template"><Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource ControlRadius}" BorderBrush="Transparent" BorderThickness="1" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            
+          <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource GlassRaised}"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource GlassRaised}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Surface" Property="BorderBrush" Value="#007AFF"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers></ControlTemplate>
+        </Setter.Value>
+        
+      </Setter>
+    </Style>
+    <Style x:Key="NavigationAction" TargetType="Button"><Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Foreground" Value="{DynamicResource GlassMuted}"/>
+      <Setter Property="Padding" Value="0,10"/>
+      <Setter Property="Margin" Value="0,0,0,6"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template"><Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="NavSurface" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            
+          <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="NavSurface" Property="Background" Value="{DynamicResource GlassRaised}"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="NavSurface" Property="Background" Value="{DynamicResource TabSelected}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="NavSurface" Property="Background" Value="{DynamicResource TabSelected}"/>
+              </Trigger>
+            </ControlTemplate.Triggers></ControlTemplate>
+        </Setter.Value>
+        
+      </Setter>
+    </Style>
+    <Style x:Key="DeskPageTitle" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource GlassInk}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="24"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style x:Key="DeskLabel" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource GlassMuted}"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="DeskNote" TargetType="TextBlock" BasedOn="{StaticResource DeskLabel}">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Margin" Value="0,5,0,0"/>
+    </Style>
+    <Style x:Key="DeskValue" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="32"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{DynamicResource GlassInk}"/>
+    </Style>
+    <Style TargetType="TabItem">
+      <Setter Property="Foreground" Value="{DynamicResource GlassMuted}"/>
+      <Setter Property="Padding" Value="0,10"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template"><Setter.Value>
+          <ControlTemplate TargetType="TabItem">
+            <Border x:Name="TabSurface" RenderTransformOrigin="0,0.5" CornerRadius="10" Background="Transparent" Padding="{TemplateBinding Padding}" Margin="0,0,0,6" BorderBrush="Transparent" BorderThickness="0"><Border.RenderTransform>
+                <ScaleTransform ScaleX="1"/>
+              </Border.RenderTransform>
+              
+              <ContentPresenter x:Name="TabHeader" ContentSource="Header" TextElement.Foreground="{DynamicResource GlassMuted}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Border>
+            
+          <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="TabSurface" Property="Background" Value="{DynamicResource GlassRaised}"/>
+              </Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter TargetName="TabSurface" Property="Background" Value="{DynamicResource TabSelected}"/>
+                <Setter TargetName="TabHeader" Property="TextElement.Foreground" Value="{DynamicResource AccentInk}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="TabSurface" Property="Background" Value="{DynamicResource TabSelected}"/>
+              </Trigger>
+            </ControlTemplate.Triggers></ControlTemplate>
+        </Setter.Value>
+        
+      </Setter>
+    </Style>
+    <Style x:Key="SegmentToggle" TargetType="ToggleButton">
+      <Setter Property="Background" Value="{DynamicResource GlassRaised}"/>
+      <Setter Property="Foreground" Value="{DynamicResource GlassMuted}"/>
+      <Setter Property="Padding" Value="12,8"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template"><Setter.Value>
+          <ControlTemplate TargetType="ToggleButton">
+            <Border x:Name="Segment" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}" BorderBrush="Transparent" BorderThickness="1">
+              <ContentPresenter HorizontalAlignment="Center"/>
+            </Border>
+            
+          <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Segment" Property="Background" Value="{DynamicResource TabSelected}"/>
+                <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Segment" Property="BorderBrush" Value="#007AFF"/>
+              </Trigger>
+            </ControlTemplate.Triggers></ControlTemplate>
+        </Setter.Value>
+        
+      </Setter>
+    </Style>
+    <Style x:Key="SegmentRadio" TargetType="RadioButton" BasedOn="{StaticResource SegmentToggle}">
+      <Setter Property="Margin" Value="0,0,4,0"/>
+    </Style>
+    <Style x:Key="SidebarItem" TargetType="TreeViewItem">
+      <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
+      <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Foreground" Value="{DynamicResource GlassInk}"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}"/>
+      <Setter Property="Template"><Setter.Value>
+          <ControlTemplate TargetType="TreeViewItem">
+            <StackPanel>
+              <Border x:Name="Row" Background="Transparent" CornerRadius="7" Margin="4,1" Padding="5,8">
+                <Grid><Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="18"/>
+                    <ColumnDefinition/>
+                  </Grid.ColumnDefinitions>
+                  
+                  <ToggleButton x:Name="Expander" Focusable="False" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}" ClickMode="Press"><ToggleButton.Template>
+                      <ControlTemplate TargetType="ToggleButton">
+                        <Grid Background="Transparent">
+                          <Path x:Name="Chevron" Data="M 0 0 L 4 4 L 0 8" Stroke="{DynamicResource GlassMuted}" StrokeThickness="1.3" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"/>
+                        </Grid>
+                        
+                      <ControlTemplate.Triggers>
+                          <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Chevron" Property="RenderTransform"><Setter.Value>
+                                <RotateTransform Angle="90"/>
+                              </Setter.Value>
+                              
+                            </Setter>
+                          </Trigger>
+                        </ControlTemplate.Triggers></ControlTemplate>
+                    </ToggleButton.Template>
+                    
+                  </ToggleButton>
+                  <ContentPresenter x:Name="PART_Header" Grid.Column="1" ContentSource="Header" HorizontalAlignment="Stretch"/>
+                </Grid>
+              </Border>
+              <ItemsPresenter x:Name="Children" Margin="14,0,0,0"/>
+            </StackPanel>
+            
+          <ControlTemplate.Triggers>
+              <Trigger Property="HasItems" Value="False">
+                <Setter TargetName="Expander" Property="Visibility" Value="Hidden"/>
+              </Trigger>
+              <Trigger Property="IsExpanded" Value="False">
+                <Setter TargetName="Children" Property="Visibility" Value="Collapsed"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Row" Property="Background" Value="{DynamicResource GlassRaised}"/>
+              </Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Row" Property="Background" Value="{DynamicResource TabSelected}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Row" Property="BorderBrush" Value="#A0A0A0"/>
+                <Setter TargetName="Row" Property="BorderThickness" Value="1"/>
+              </Trigger>
+              <DataTrigger Binding="{Binding IsSection}" Value="True">
+                <Setter TargetName="Expander" Property="Visibility" Value="Collapsed"/>
+                <Setter TargetName="Children" Property="Margin" Value="0"/>
+                <Setter TargetName="Row" Property="Margin" Value="2,14,2,3"/>
+                <Setter TargetName="Row" Property="Background" Value="Transparent"/>
+              </DataTrigger>
+            </ControlTemplate.Triggers></ControlTemplate>
+        </Setter.Value>
+        
+      </Setter>
+      
+    <Style.Triggers>
+        <DataTrigger Binding="{Binding IsSection}" Value="True">
+          <Setter Property="Focusable" Value="False"/>
+        </DataTrigger>
+      </Style.Triggers></Style>
+    <HierarchicalDataTemplate x:Key="SidebarHeader" ItemsSource="{Binding Items}" ItemContainerStyle="{StaticResource SidebarItem}">
+      <StackPanel ToolTip="{Binding AccessibleName}">
+        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/>
+            <ColumnDefinition/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          
+          <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" Grid.Column="1" x:Name="SidebarName"/>
+          <TextBlock x:Name="ProjectAmount" Grid.Column="2" Text="{Binding CompactTotal}" FontSize="11" Margin="8,0,0,0" Foreground="{DynamicResource GlassMuted}" Visibility="Collapsed"/>
+        <Path x:Name="SidebarIcon" Data="M2,2 H14 V11 H7 L3,15 V11 H2 Z" Stroke="{DynamicResource GlassMuted}" StrokeThickness="1.2" Stretch="Uniform" Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center"/></Grid>
+        <TextBlock Visibility="Collapsed" x:Name="TaskMetaLine" Text="{Binding PreviewMeta}" FontSize="11" Foreground="{DynamicResource GlassMuted}" TextTrimming="CharacterEllipsis" Margin="0,5,0,0"/>
+      </StackPanel>
+      
+    <HierarchicalDataTemplate.Triggers>
+        <DataTrigger Binding="{Binding IsProject}" Value="True">
+          <Setter TargetName="ProjectAmount" Property="Visibility" Value="Collapsed"/>
+          <Setter TargetName="TaskMetaLine" Property="Visibility" Value="Collapsed"/>
+        <Setter TargetName="SidebarIcon" Property="Data" Value="M1,3 H6 L8,5 H15 V14 H1 Z"/></DataTrigger>
+        <DataTrigger Binding="{Binding IsSection}" Value="True">
+          <Setter TargetName="TaskMetaLine" Property="Visibility" Value="Collapsed"/>
+        <Setter TargetName="SidebarIcon" Property="Visibility" Value="Collapsed"/><Setter TargetName="SidebarName" Property="FontSize" Value="11"/><Setter TargetName="SidebarName" Property="Foreground" Value="{DynamicResource GlassMuted}"/></DataTrigger>
+      </HierarchicalDataTemplate.Triggers></HierarchicalDataTemplate>
+    <Style x:Key="UsageMetricTile" TargetType="Border">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource GlassLine}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="CornerRadius" Value="{DynamicResource CardRadius}"/>
+      <Setter Property="Padding" Value="13,11"/>
+    </Style>
+    <DataTemplate x:Key="DefaultTurnRow">
+      <Expander Margin="0" Background="Transparent" Style="{StaticResource TurnTableRow}"><Expander.Header>
+          <Grid Margin="0,8"><Grid.ColumnDefinitions>
+              <ColumnDefinition Width="2*"/>
+              <ColumnDefinition/>
+              <ColumnDefinition Width="1*"/>
+              <ColumnDefinition/>
+            </Grid.ColumnDefinitions>
+            
+            <StackPanel>
+              <TextBlock Text="{Binding ModelEffort}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Text="{Binding At}" FontSize="11" Foreground="{DynamicResource GlassMuted}" Margin="0,5,0,0"/>
+            </StackPanel>
+            <TextBlock Grid.Column="1" Text="{Binding TokenCount}" FontSize="13" HorizontalAlignment="Right" Margin="10,0,0,0" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="2" Text="{Binding CompactSpeed}" FontSize="12" HorizontalAlignment="Right" Margin="10,0,0,0" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="3" Text="{Binding CompactCost}" FontSize="12" HorizontalAlignment="Right" Margin="10,0,0,0" VerticalAlignment="Center"/>
+          </Grid>
+        </Expander.Header>
+        
+        <StackPanel Margin="0,8,0,12">
+          <TextBlock Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap"/>
+          <TextBlock Text="{Binding Models}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
+          <TextBlock Text="{Binding Quota}" FontSize="12" Margin="0,6,0,0"/>
+        </StackPanel>
+      </Expander>
+    </DataTemplate>
+  </Window.Resources>
+  
+  
+  <Border x:Name="DashboardSurface" Background="{DynamicResource GlassSurface}" BorderBrush="{DynamicResource GlassRim}" BorderThickness="1" CornerRadius="{DynamicResource WindowRadius}">
+    <Grid Margin="0" x:Name="PreviewShell"><Grid.ColumnDefinitions>
+        <ColumnDefinition Width="76"/>
+        <ColumnDefinition/>
+      </Grid.ColumnDefinitions><Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+      </Grid.RowDefinitions><Border Grid.RowSpan="2" Background="{DynamicResource PreviewRail}" BorderBrush="{DynamicResource GlassLine}" BorderThickness="0,0,1,0"/>
+      
+      
+      <Border Grid.Column="1" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource GlassLine}" Background="{DynamicResource PreviewHeader}"><Grid x:Name="AppTitleBar" Background="Transparent" Cursor="SizeAll" ToolTip="{DynamicResource UiV1021}" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown" Margin="30,0,12,0" Height="43"><Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        
+        <StackPanel Margin="0" x:Name="HeaderLabels" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock Text="{DynamicResource ModernBrand}" FontSize="13" FontWeight="SemiBold" x:Name="BrandTitle" Foreground="{DynamicResource GlassInk}" VerticalAlignment="Center"/>
+          <TextBlock x:Name="DashboardSubtitleText" Text="" Foreground="{DynamicResource GlassMuted}" FontSize="11" Margin="10,0,0,0" Visibility="Visible" VerticalAlignment="Center"/>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock x:Name="VersionText" Foreground="{DynamicResource GlassMuted}" Margin="0,0,10,0" VerticalAlignment="Center" FontSize="11" Visibility="Collapsed"/>
+          <Button x:Name="WindowLock" ToolTip="{DynamicResource UiV1022}" Click="LockWindow_Click" Width="28" Height="26" Padding="0" Margin="2,0,0,0"/>
+          <Button x:Name="WindowMinimize" Content="—" ToolTip="{DynamicResource UiV1023}" AutomationProperties.Name="{DynamicResource UiV1024}" Click="MinimizeWindow_Click" Width="28" Height="26" Padding="0" Margin="2,0,0,0"/>
+          <Button x:Name="WindowMaximize" Content="□" ToolTip="{DynamicResource UiV1025}" AutomationProperties.Name="{DynamicResource UiV1026}" Click="MaximizeWindow_Click" Width="28" Height="26" Padding="0" Margin="2,0,0,0"/>
+          <Button x:Name="WindowClose" Content="×" ToolTip="{DynamicResource UiV1027}" AutomationProperties.Name="{DynamicResource UiV1028}" Click="CloseWindow_Click" Width="28" Height="26" Padding="0" Margin="2,0,0,0"/>
+        </StackPanel>
+      </Grid></Border>
+      <TabControl SelectionChanged="DashboardTabs_SelectionChanged" x:Name="DashboardTabs" Grid.Row="1" Margin="0" Background="Transparent" BorderThickness="0" TabStripPlacement="Left" Grid.ColumnSpan="2"><TabControl.Template>
+          <ControlTemplate TargetType="TabControl">
+            <Grid><Grid.ColumnDefinitions>
+                <ColumnDefinition Width="76"/>
+                <ColumnDefinition/>
+              </Grid.ColumnDefinitions>
+              
+              <Border Background="{DynamicResource PreviewRail}" BorderBrush="{DynamicResource GlassLine}" BorderThickness="0,0,1,0">
+              <Grid Margin="7,16,7,12">
+                <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <StackPanel IsItemsHost="True" KeyboardNavigation.TabIndex="0"/>
+                <StackPanel Grid.Row="1">
+                  <Button Click="QuickPanel_Click" Style="{StaticResource NavigationAction}" x:Name="QuickPanelButton" AutomationProperties.Name="{DynamicResource ModernQuick}">
+                    <StackPanel>
+                      <Path Data="M10,1 A9,9 0 1 1 9.99,1 M10,5 V10 L14,12" Width="20" Height="20" Stroke="{DynamicResource GlassMuted}" StrokeThickness="1.4" HorizontalAlignment="Center"/>
+                      <TextBlock Text="{DynamicResource ModernQuick}" FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                  <Button x:Name="DashboardSettings" Click="SettingsButton_Click" Style="{StaticResource NavigationAction}" AutomationProperties.Name="{DynamicResource Settings}" ToolTip="Ctrl + ," AutomationProperties.AcceleratorKey="Ctrl+," >
+                    <StackPanel>
+                      <Path Data="M8,1 H12 L12.6,3.4 L14,4.2 L16.4,3.5 L18.4,7 L16.6,8.7 V10.3 L18.4,12 L16.4,15.5 L14,14.8 L12.6,15.6 L12,18 H8 L7.4,15.6 L6,14.8 L3.6,15.5 L1.6,12 L3.4,10.3 V8.7 L1.6,7 L3.6,3.5 L6,4.2 L7.4,3.4 Z M13,9.5 A3,3 0 1 1 7,9.5 A3,3 0 1 1 13,9.5" Width="20" Height="20" Stretch="Uniform" Stroke="{DynamicResource GlassMuted}" StrokeThickness="1.3" StrokeLineJoin="Round" HorizontalAlignment="Center"/>
+                      <TextBlock Text="{DynamicResource Settings}" FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                </StackPanel>
+              </Grid>
+              </Border>
+              <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Column="1" ContentSource="SelectedContent" Margin="0"/>
+            </Grid>
+          </ControlTemplate>
+        </TabControl.Template>
+        
+        <TabItem x:Name="UsageTab" AutomationProperties.Name="{DynamicResource DeskUsageNav}">
+          <TabItem.Header>
+            <StackPanel>
+              <Grid Width="22" Height="22" HorizontalAlignment="Center">
+                <Path Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=TabItem}}" StrokeThickness="1.45" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M2,19.5 L20,19.5 M3,16.5 L3,10 L6.5,10 L6.5,16.5 M9.25,16.5 L9.25,3 L12.75,3 L12.75,16.5 M15.5,16.5 L15.5,7 L19,7 L19,16.5"/>
+              </Grid>
+              <TextBlock Text="{DynamicResource DeskUsageNav}" Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=TabItem}}" Margin="0,6,0,0" FontSize="12" HorizontalAlignment="Center"/>
+            </StackPanel>
+          </TabItem.Header>
+          <ScrollViewer x:Name="OverviewScroll" FocusVisualStyle="{x:Null}" VerticalScrollBarVisibility="Auto" CanContentScroll="False" PanningMode="VerticalOnly" Padding="30,0,30,0">
+            <StackPanel x:Name="PreviewOverviewBody" MaxWidth="1340" Margin="0,24,0,28">
+              <StackPanel Visibility="Collapsed">
+                <Grid Margin="0,8,0,22">
+                  <TextBlock Text="{DynamicResource ModernOverviewTitle}" FontSize="24" FontWeight="SemiBold"/>
+                </Grid>
+                <Grid Margin="0,0,0,22"><Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1*"/>
+                    <ColumnDefinition Width="1.15*"/>
+                    <ColumnDefinition Width="1*"/>
+                  </Grid.ColumnDefinitions>
+                  
+                  <Border Style="{StaticResource OverviewCard}" Margin="0" BorderThickness="0,0,1,0" CornerRadius="0" Padding="0,0,24,0">
+                    <StackPanel>
+                      <Grid Visibility="Collapsed"><Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        
+                        <TextBlock Text="{DynamicResource CurrentQuotaHeading}" FontSize="18" FontWeight="SemiBold" Visibility="Collapsed"/>
+                      </Grid>
+                    </StackPanel>
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="24,0" VerticalAlignment="Top">
+                    <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
+                      <TextBlock Text="{DynamicResource ModernCacheCaption}" FontSize="12" Foreground="{DynamicResource GlassMuted}"/>
+                      <TextBlock Text="{DynamicResource ModernTaskSuffix}" FontSize="12" Foreground="{DynamicResource GlassMuted}"/>
+                    </StackPanel>
+                  </StackPanel>
+                </Grid>
+                <Border Style="{StaticResource OverviewCard}" Margin="0,12,0,16" Padding="0,18" BorderThickness="0,1,0,1" CornerRadius="0">
+                  <Grid><Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="240"/>
+                      <ColumnDefinition/>
+                    </Grid.ColumnDefinitions>
+                    
+                    <StackPanel Margin="0,0,24,0">
+                      <TextBlock Text="{DynamicResource WeeklyExhaustionHeading}" Foreground="{DynamicResource GlassMuted}" FontSize="14"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1"/>
+                  </Grid>
+                </Border>
+                <TextBlock x:Name="TokenDataSourceText" Foreground="#697586" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,10" Visibility="Collapsed"/>
+                <Expander Header="{DynamicResource ModelRemainingHeading}" IsExpanded="False" Margin="0,0,0,16">
+                  <Border Style="{StaticResource OverviewCard}" Margin="0,0,0,12" Padding="0,8" BorderThickness="0">
+                    <StackPanel>
+                      <TextBlock Text="{DynamicResource ModelRemainingHeading}" FontSize="18" FontWeight="SemiBold" Visibility="Collapsed"/>
+                      <TextBlock Text="{DynamicResource ModelRemainingNote}" Foreground="#697586" FontSize="12" TextWrapping="Wrap"/>
+                      <TextBlock x:Name="WeeklyRemainingTokenValue" Visibility="Collapsed"/>
+                      <TextBlock x:Name="WeeklyTokenEstimateDetail" Visibility="Collapsed"/>
+                    </StackPanel>
+                  </Border>
+                </Expander>
+                <StackPanel Visibility="Collapsed">
+                  <Border Style="{StaticResource OverviewMetric}" Padding="0,2,16,2">
+                    <StackPanel>
+                      <TextBlock Text="{DynamicResource SevenDayTokensLabel}" Foreground="{DynamicResource GlassMuted}" FontSize="14"/>
+                      <TextBlock x:Name="SevenDayTokenValue" Text="—" FontSize="18" FontWeight="SemiBold" Margin="0,7,0,0"/>
+                      <TextBlock x:Name="SevenDayApiValue" FontSize="14" Foreground="#64748B" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+                <StackPanel Visibility="Collapsed">
+                  <TextBlock Text="{DynamicResource DailyBudgetTitle}" FontSize="14" FontWeight="SemiBold" Visibility="Collapsed"/>
+                  <StackPanel Margin="0">
+                    <StackPanel Margin="0,0,0,4"/>
+                    <StackPanel Margin="0,0,0,4" Orientation="Horizontal" Visibility="Collapsed">
+                      <TextBlock Text="{DynamicResource RecommendedTodayHeading}" Foreground="{DynamicResource GlassMuted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                      <TextBlock x:Name="RecommendedTodayValue" Text="—" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                    </StackPanel>
+                    <StackPanel Margin="0,0,0,4" Orientation="Horizontal" Visibility="Collapsed">
+                      <TextBlock Text="{DynamicResource BudgetUsedLabel}" Foreground="{DynamicResource GlassMuted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                      <TextBlock x:Name="BudgetUsedValue" Text="—" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                    </StackPanel>
+                  </StackPanel>
+                  <ProgressBar x:Name="TodayBudgetProgress" Minimum="0" Maximum="100" Height="5" Background="{DynamicResource GlassLine}" Foreground="#007AFF" BorderThickness="0" Margin="0,11,0,0" MinHeight="5" Visibility="Collapsed"/>
+                  <TextBlock x:Name="RecommendedTodayDetail" Foreground="{DynamicResource GlassMuted}" FontSize="12" TextWrapping="Wrap" Margin="0,5,0,0" Visibility="Collapsed"/>
+                </StackPanel>
+                <TextBlock x:Name="ForecastBalanceText" Foreground="#697586" FontSize="14" Margin="0,0,0,6" TextWrapping="Wrap" Visibility="Collapsed"/>
+                <Viewbox Visibility="Collapsed" Stretch="Fill" Height="90">
+                  <Canvas Width="400" Height="100" ClipToBounds="True">
+                    <Line X1="0" Y1="99" X2="400" Y2="99" Stroke="#D7E0E9"/>
+                    <Line X1="399" Y1="0" X2="399" Y2="100" Stroke="#9AAABA" StrokeDashArray="3,3"/>
+                    <Polygon x:Name="ForecastBand" Fill="#26007AFF"/>
+                    <Polygon x:Name="ForecastArea" Fill="#18176B87"/>
+                    <Polyline x:Name="ForecastLine" Stroke="#007AFF" StrokeThickness="2.5"/>
+                    <Line x:Name="ForecastExhaustionMarker" Y1="0" Y2="100" Stroke="#C26735" StrokeThickness="1.5" StrokeDashArray="3,3" Visibility="Collapsed"/>
+                  </Canvas>
+                </Viewbox>
+                <DockPanel Margin="0,6,0,0" Visibility="Collapsed">
+                  <TextBlock x:Name="ForecastDeadlineText" DockPanel.Dock="Right" Foreground="#697586" FontSize="14"/>
+                  <TextBlock Text="{DynamicResource ForecastNow}" Foreground="#697586" FontSize="14"/>
+                </DockPanel>
+                <TextBlock Visibility="Collapsed" Text="{DynamicResource ForecastDailyHeading}" FontSize="14" Foreground="#697586" Margin="0,12,0,6"/>
+                <ItemsControl x:Name="ForecastDays" Visibility="Collapsed"><ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <UniformGrid Rows="1"/>
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel><ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <StackPanel>
+                        <TextBlock Text="{Binding Date}" FontSize="14" TextAlignment="Center"/>
+                        <TextBlock Text="{Binding Remaining}" FontSize="14" Foreground="#007AFF" TextAlignment="Center" Margin="0,4,0,0"/>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                  
+                  
+                </ItemsControl>
+              </StackPanel>
+              <Grid Margin="0,0,0,22" Height="34"><Grid.ColumnDefinitions>
+                  <ColumnDefinition/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                
+                <StackPanel>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="{DynamicResource ModernOverviewTitle}" Style="{StaticResource DeskPageTitle}"/>
+                  </StackPanel>
+                  
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock x:Name="StatusText" HorizontalAlignment="Right" Text="{DynamicResource LoadingHistory}" Foreground="{DynamicResource GlassMuted}" FontSize="12" Margin="0" VerticalAlignment="Center" MaxWidth="280" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" TextTrimming="CharacterEllipsis"/>
+                  <Button x:Name="DashboardRefresh" Content="{DynamicResource Refresh}" Click="RefreshButton_Click" Margin="10,0,0,0" Width="28" Height="26"/>
+                </StackPanel>
+              </Grid>
+              <Border x:Name="PreviewBalanceSection" Padding="0,0,0,23" Margin="0,0,0,22" BorderBrush="{DynamicResource GlassLine}" BorderThickness="0,0,0,1">
+                <Grid x:Name="PreviewBalanceGrid">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1*"/><ColumnDefinition Width="1.18*"/><ColumnDefinition Width="1.06*"/>
+                  </Grid.ColumnDefinitions>
+                  <Grid x:Name="BalanceColumn" Margin="0,0,25,0">
+                    <StackPanel x:Name="BalancePlaceholder">
+                      <TextBlock Text="{DynamicResource DeskQuotaUnavailable}" Style="{StaticResource DeskLabel}"/>
+                      <TextBlock Text="—" Style="{StaticResource DeskValue}" Margin="0,4,0,7"/>
+                      <TextBlock x:Name="BalanceHint" Text="{DynamicResource DeskQuotaWaiting}" Style="{StaticResource DeskNote}"/>
+                    </StackPanel>
+                    <ItemsControl x:Name="QuotaItems">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <StackPanel ToolTip="{Binding BalanceCaption,Mode=OneTime}">
+                            <TextBlock Text="{Binding PreviewLabel,Mode=OneTime}" Style="{StaticResource DeskLabel}"/>
+                            <TextBlock FontSize="40" FontWeight="SemiBold" Height="51" Margin="0,0,0,8" Foreground="{DynamicResource GlassInk}">
+                              <Run Text="{Binding RemainingNumber,Mode=OneTime}"/><Run Text="%" FontSize="22"/>
+                            </TextBlock>
+                            <ProgressBar Maximum="100" Value="{Binding RemainingPercent,Mode=OneTime}" Height="6" MinHeight="6" HorizontalAlignment="Stretch" Foreground="{Binding ProgressBrush,Mode=OneTime}" Background="{DynamicResource GlassLine}" BorderThickness="0"/>
+                            <TextBlock Text="{Binding ResetAtText,Mode=OneTime}" Margin="0,10,0,0" Style="{StaticResource DeskNote}" ToolTip="{Binding ResetText,Mode=OneTime}"/>
+                          </StackPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </Grid>
+                  <Border x:Name="PreviewTodaySection" Grid.Column="1" Padding="25,0" BorderThickness="1,0,0,0" BorderBrush="{DynamicResource GlassLine}">
+                    <StackPanel>
+                      <TextBlock x:Name="TodayTokenCaption" Style="{StaticResource DeskLabel}" Text="{DynamicResource DeskTodayLocal}"/>
+                      <Viewbox Height="48" Margin="0,2,0,3" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                        <TextBlock x:Name="TodayTokenValue" Text="—" Style="{StaticResource DeskValue}"/>
+                      </Viewbox>
+                      <TextBlock x:Name="TodayTokenChange" Style="{StaticResource DeskNote}" Margin="0"/>
+                      <WrapPanel Margin="0,5,0,0">
+                        <TextBlock Text="{DynamicResource ModernCacheCaption}" Style="{StaticResource DeskNote}" Margin="0,0,4,0"/>
+                        <TextBlock x:Name="CacheHitValue" Text="—" FontSize="12" Margin="0,0,12,0"/>
+                        <TextBlock x:Name="ActiveTasksValue" Text="—" FontSize="12"/>
+                        <TextBlock Text="{DynamicResource ModernTaskSuffix}" Style="{StaticResource DeskNote}" Margin="0"/>
+                      </WrapPanel>
+                    </StackPanel>
+                  </Border>
+                  <Border Grid.Column="2" x:Name="TodayShareSection" BorderBrush="{DynamicResource GlassLine}" BorderThickness="1,0,0,0" Padding="25,0,0,0">
+                    <StackPanel>
+                      <TextBlock Style="{StaticResource DeskLabel}" Text="{DynamicResource DeskQuotaHeading}"/>
+                      <Viewbox Height="48" Margin="0,2,0,3" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                        <TextBlock x:Name="TodayQuotaValue" Text="—" Style="{StaticResource DeskValue}"/>
+                      </Viewbox>
+                      <WrapPanel>
+                        <TextBlock x:Name="TodayModelQuota" Style="{StaticResource DeskNote}" Margin="0,0,9,0" Text="{DynamicResource DeskShortCoverage}"/>
+                        <TextBlock x:Name="TodayCoverage" Style="{StaticResource DeskNote}" Margin="0" ToolTip="{Binding ToolTip,ElementName=TodayModelQuota}"/>
+                      </WrapPanel>
+                      <TextBlock x:Name="TodayApiValue" Style="{StaticResource DeskNote}"/>
+                    </StackPanel>
+                  </Border>
+                </Grid>
+              </Border>
+              <local:UsageHistoryControl x:Name="UsageHistory"/>
+              <Border Padding="0,18" Margin="0,18,0,0" BorderBrush="{DynamicResource GlassLine}" BorderThickness="0,1,0,0"><Grid Margin="0"><Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="1*"/>
+                  <ColumnDefinition Width="1*"/>
+                  <ColumnDefinition Width="1.6*"/>
+                </Grid.ColumnDefinitions>
+                
+                <TextBlock x:Name="OverviewCredits" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock x:Name="ResetCreditsText" TextWrapping="Wrap" Foreground="{DynamicResource GlassMuted}" FontSize="12" VerticalAlignment="Center" Visibility="Visible" Margin="0" Grid.Column="1"/>
+                <local:ApiValueSummary x:Name="CumulativeValue" Margin="0" Grid.Column="2" Padding="0"/>
+              </Grid></Border>
+              <local:DailyConversationRankingControl x:Name="DailyQuotaRanking" Margin="0,0,0,0"/>
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="TasksTab" AutomationProperties.Name="{DynamicResource DeskTasksNav}">
+          <TabItem.Header>
+            <StackPanel>
+              <TextBlock Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=TabItem}}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20" Text="&#xE8BD;" HorizontalAlignment="Center"/>
+              <TextBlock Text="{DynamicResource DeskTasksNav}" Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=TabItem}}" Margin="0,6,0,0" FontSize="12" HorizontalAlignment="Center"/>
+            </StackPanel>
+          </TabItem.Header>
+          
+          <Grid>
+            <StackPanel Margin="22,16,0,16" Visibility="Collapsed">
+              <Grid Margin="2,0,2,14"><Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                
+                <StackPanel/>
+                <Border Grid.Row="1" Background="Transparent" Padding="0" Margin="0,12,0,0" HorizontalAlignment="Left">
+                  <WrapPanel/>
+                </Border>
+              </Grid>
+              <Grid Margin="2,0,2,14"><Grid.ColumnDefinitions>
+                  <ColumnDefinition/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                
+                <TextBlock Text="{DynamicResource DailyCallHistoryHeading}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <Button x:Name="CallHistoryToggle" Grid.Column="1" Content="{DynamicResource ViewCallDetails}" Padding="12,7" Click="ToggleCallHistory_Click" Margin="0"/>
+              </Grid>
+              <UniformGrid Columns="3" Margin="0,0,0,18">
+                <Border Style="{StaticResource UsageMetricTile}" Margin="0,0,8,8">
+                  <StackPanel>
+                    <TextBlock Text="{DynamicResource InputColumn}" Foreground="{DynamicResource GlassMuted}" FontSize="14"/>
+                    <TextBlock x:Name="TaskInputValue" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                  </StackPanel>
+                </Border>
+                <Border Style="{StaticResource UsageMetricTile}" Margin="0,0,8,8">
+                  <StackPanel>
+                    <TextBlock Text="{DynamicResource CachedColumn}" Foreground="{DynamicResource GlassMuted}" FontSize="14"/>
+                    <TextBlock x:Name="TaskCachedValue" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                  </StackPanel>
+                </Border>
+                <Border Style="{StaticResource UsageMetricTile}" Margin="0,0,0,8">
+                  <StackPanel>
+                    <TextBlock Text="{DynamicResource OutputColumn}" Foreground="{DynamicResource GlassMuted}" FontSize="14"/>
+                    <TextBlock x:Name="TaskOutputValue" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                  </StackPanel>
+                </Border>
+                <Border Style="{StaticResource UsageMetricTile}" Margin="0,0,8,0">
+                  <StackPanel>
+                    <TextBlock Text="{DynamicResource ReasoningColumn}" Foreground="{DynamicResource GlassMuted}" FontSize="14"/>
+                    <TextBlock x:Name="TaskReasoningValue" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                  </StackPanel>
+                </Border>
+                <Border Style="{StaticResource UsageMetricTile}" Margin="0,0,8,0">
+                  <StackPanel>
+                    <TextBlock Text="{DynamicResource CacheHitLabel}" Foreground="{DynamicResource GlassMuted}" FontSize="14"/>
+                  </StackPanel>
+                </Border>
+                <Border Style="{StaticResource UsageMetricTile}">
+                  <StackPanel>
+                    <TextBlock Text="{DynamicResource CallsLabel}" Foreground="{DynamicResource GlassMuted}" FontSize="14"/>
+                    <TextBlock x:Name="TaskCallsValue" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                  </StackPanel>
+                </Border>
+              </UniformGrid>
+              <Border Background="{DynamicResource GlassCard}" CornerRadius="{DynamicResource CardRadius}" Padding="0" Margin="2,0,2,16">
+                <StackPanel>
+                  <Grid><Grid.ColumnDefinitions>
+                      <ColumnDefinition/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    
+                    <TextBlock Text="{DynamicResource ContextHeading}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    
+                  </Grid>
+                </StackPanel>
+              </Border>
+              <Grid Margin="2,0,2,10" x:Name="ModelChartHeading"><Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                
+                <TextBlock Text="{DynamicResource ModelUsageChartHeading}" FontSize="18" FontWeight="SemiBold"/>
+                <TextBlock x:Name="SelectedTaskModelCount" Grid.Column="1" Foreground="{DynamicResource GlassMuted}" FontSize="14" VerticalAlignment="Center"/>
+              </Grid>
+              <Grid Margin="0,18,0,12" Visibility="Collapsed"><Grid.ColumnDefinitions>
+                  <ColumnDefinition/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                
+                <StackPanel Grid.Column="1" Orientation="Horizontal"/>
+              </Grid>
+            </StackPanel>
+            <Border Margin="0,10,0,0" Background="{DynamicResource GlassCard}" CornerRadius="0" BorderBrush="{DynamicResource GlassLine}" BorderThickness="0" Visibility="Collapsed">
+              <Grid><Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition/>
+                </Grid.RowDefinitions>
+                
+                <Grid Margin="18,14"><Grid.ColumnDefinitions/><Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                  </Grid.RowDefinitions>
+                  
+                  
+                  <StackPanel>
+                    <TextBlock Text="{DynamicResource SessionUsageHeading}" FontSize="20" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="TokenScanText" Foreground="{DynamicResource GlassMuted}" FontSize="14" Margin="0,5,12,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                  </StackPanel>
+                  <StackPanel Orientation="Vertical" VerticalAlignment="Center" Grid.Row="1" Margin="0,8,0,0">
+                    <TextBlock x:Name="UsageOverviewText" Foreground="{DynamicResource GlassMuted}" FontSize="12" VerticalAlignment="Center" Margin="0" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Grid>
+                <Grid Grid.Row="1"><Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="200"/>
+                    <ColumnDefinition Width="1"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  
+                  <Grid Background="Transparent"><Grid.RowDefinitions>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition/>
+                    </Grid.RowDefinitions>
+                    
+                    <Grid Margin="14,14,14,6">
+                      <Border Background="{DynamicResource GlassRaised}" CornerRadius="8"/>
+                      <Path Data="M 11 6 A 5 5 0 1 1 1 6 A 5 5 0 1 1 11 6 M 10 10 L 15 15" Stroke="{DynamicResource GlassMuted}" StrokeThickness="1.4" Width="16" Height="16" Margin="11,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                    </Grid>
+                    <StackPanel Grid.Row="1" Panel.ZIndex="1" Background="Transparent" Margin="20,4,16,10">
+                      <TextBlock Text="{DynamicResource UiV102Extra0}" Foreground="{DynamicResource GlassMuted}" FontSize="11" x:Name="TaskCountBasis" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <Grid Grid.Row="2" ClipToBounds="True"/>
+                  </Grid>
+                  <Border Grid.Column="1" Background="{DynamicResource GlassLine}" x:Name="TaskDivider"/>
+                  <Border Grid.Column="2" Style="{StaticResource Card}" Padding="0" BorderThickness="0">
+                    <Grid/>
+                  </Border>
+                </Grid>
+              </Grid>
+            </Border>
+            <Grid x:Name="TaskColumns" Margin="0"><Grid.ColumnDefinitions>
+                <ColumnDefinition Width="215"/>
+                <ColumnDefinition/>
+              </Grid.ColumnDefinitions>
+              
+              <Border Background="{DynamicResource PreviewRail}" BorderBrush="{DynamicResource GlassLine}" BorderThickness="0,1,1,0">
+                <Grid x:Name="TaskNavigation" Margin="12,22,12,0"><Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition/>
+                  </Grid.RowDefinitions>
+                  
+                  <Grid>
+                    <Border Background="{DynamicResource GlassCard}" CornerRadius="7"/>
+                    <TextBox Foreground="{DynamicResource GlassInk}" x:Name="TaskSearchBox" Background="Transparent" BorderThickness="0" Padding="10,9" FontSize="12" TextChanged="TaskSearchBox_TextChanged" KeyDown="TaskSearchBox_KeyDown" AutomationProperties.Name="{DynamicResource TaskSearchPlaceholder}"/>
+                    <TextBlock x:Name="TaskSearchHint" Text="{DynamicResource TaskSearchPlaceholder}" Foreground="{DynamicResource GlassMuted}" Margin="10,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                  </Grid>
+                  <TextBlock Visibility="Collapsed" x:Name="TaskResultText" Foreground="{DynamicResource GlassMuted}" FontSize="11" TextWrapping="Wrap" Grid.Row="1" Margin="8,10,0,6"/>
+                  <Grid Grid.Row="2">
+                    <TreeView x:Name="UsageSidebar" ClipToBounds="True" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource GlassInk}" Padding="0,0,0,16" ItemTemplate="{StaticResource SidebarHeader}" ItemContainerStyle="{StaticResource SidebarItem}" SelectedItemChanged="UsageSidebar_SelectedItemChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"/>
+                    <TextBlock x:Name="TaskEmptyState" Text="{DynamicResource NoMatchingTasks}" Visibility="Collapsed" Foreground="{DynamicResource GlassMuted}" TextWrapping="Wrap" Margin="26,90,26,0" IsHitTestVisible="False"/>
+                  </Grid>
+                </Grid>
+              </Border>
+              <Border Grid.Column="1" x:Name="TaskDetailCard" Background="Transparent">
+                <Grid>
+                  <StackPanel x:Name="CloudConversationDetails" Visibility="Collapsed" Margin="22">
+                    <TextBlock x:Name="CloudConversationTitle" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="CloudConversationUpdated" FontSize="13" Foreground="{DynamicResource GlassMuted}" Margin="0,8,0,22"/>
+                    <TextBlock Text="ChatGPT" FontSize="16" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="CloudConversationDescription" Text="此处读取的是当前账户在本机缓存的置顶标题。消息正文、Token 用量及 Pro 次数未由本地接口提供。" TextWrapping="Wrap" FontSize="14" Foreground="{DynamicResource GlassMuted}" Margin="0,8,0,18"/>
+                    <Button x:Name="OpenCloudConversation" Content="在 ChatGPT 中打开" Click="OpenChatGpt_Click" HorizontalAlignment="Left" Margin="0"/>
+                  </StackPanel>
+                  <ScrollViewer x:Name="TaskDetailScroll" VerticalScrollBarVisibility="Auto" CanContentScroll="False">
+                    <StackPanel Margin="27,27,27,30">
+                      <Grid Margin="0,0,0,25"><Grid.ColumnDefinitions>
+                          <ColumnDefinition/>
+                          <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        
+                        <StackPanel>
+                          <TextBlock x:Name="TaskBreadcrumb" FontSize="11" Foreground="{DynamicResource GlassMuted}" Margin="0,0,0,14"/>
+                          <TextBlock x:Name="SelectedTaskTitle" Text="{DynamicResource SelectTaskPrompt}" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource GlassInk}" LineHeight="32" LineStackingStrategy="BlockLineHeight"/>
+                          <WrapPanel Margin="0,10,0,0" x:Name="TaskQuotaLine">
+                            <TextBlock x:Name="SelectedTaskQuota" FontSize="13" Foreground="{DynamicResource AccentInk}" FontWeight="SemiBold" Margin="0,0,14,0"/>
+                            <TextBlock x:Name="SelectedQuotaCoverage" FontSize="12" Foreground="{DynamicResource GlassMuted}" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="SelectedModelCheck" Visibility="Collapsed"/>
+                          </WrapPanel>
+                          <TextBlock x:Name="SelectedTaskMeta" TextWrapping="Wrap" Foreground="{DynamicResource GlassMuted}" FontSize="12" Margin="0,6,0,0" Visibility="Collapsed"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="{DynamicResource PreviewOpenCodex}" Click="OpenSelectedCodex_Click" FontSize="12" Background="Transparent" Margin="16,20,0,0" VerticalAlignment="Top"/>
+                      </Grid>
+                      <Border BorderBrush="{DynamicResource GlassLine}" BorderThickness="0,1,0,1" Padding="0,21" Margin="0,0,0,26">
+                        <Grid x:Name="TaskMetrics"><Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.5*"/>
+                            <ColumnDefinition/>
+                            <ColumnDefinition/>
+                          </Grid.ColumnDefinitions>
+                          
+                          <StackPanel Margin="0">
+                            <TextBlock Text="{DynamicResource PreviewTotalTokens}" FontSize="12" Foreground="{DynamicResource GlassMuted}"/>
+                            <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="37" Margin="0,8,0,7">
+                              <TextBlock x:Name="SelectedTaskTotal" TextWrapping="NoWrap" Foreground="{DynamicResource GlassInk}" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0"/>
+                            </Viewbox>
+                            <TextBlock x:Name="SelectedTaskCost" MaxWidth="360" FontSize="12" Foreground="{DynamicResource AccentInk}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0"/>
+                          </StackPanel>
+                          <Border Grid.Column="1" BorderBrush="{DynamicResource GlassLine}" BorderThickness="1,0,0,0" Padding="20,0,0,0" Margin="17,0,0,0"><StackPanel Margin="0">
+      <TextBlock Text="当前上下文" FontSize="12" Foreground="{DynamicResource GlassMuted}"/>
+      <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="36" Margin="0,8,0,0"><TextBlock Text="—" FontSize="23" FontWeight="SemiBold" x:Name="TaskContextSummary"/></Viewbox>
+      <TextBlock FontSize="11" Foreground="{DynamicResource GlassMuted}" Margin="0,5,0,0" x:Name="TaskContextCapacity" Text=""/>
+    </StackPanel></Border>
+                          <Border Grid.Column="2" BorderBrush="{DynamicResource GlassLine}" BorderThickness="1,0,0,0" Padding="20,0,0,0" Margin="17,0,0,0"><StackPanel Margin="0">
+                            <TextBlock Text="{DynamicResource CacheHitLabel}" FontSize="12" Foreground="{DynamicResource GlassMuted}"/>
+                            <TextBlock x:Name="TaskCacheRateValue" FontSize="23" FontWeight="SemiBold" TextWrapping="NoWrap" Margin="0,8,0,0"/>
+                          <TextBlock Text="按输入量计算" ToolTip="{DynamicResource CacheRatioBasis}" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource GlassMuted}" Margin="0,8,0,0"/></StackPanel></Border>
+                        </Grid>
+                      </Border>
+                      <Border BorderBrush="{DynamicResource GlassLine}" BorderThickness="0,0,0,1" Padding="0,0,0,23" Margin="0,0,0,23">
+                        <StackPanel>
+                          <Grid Margin="0,0,0,9" Height="24"><TextBlock Text="模型消耗" FontSize="16" FontWeight="SemiBold" Margin="0"/><Button x:Name="ContextToggle" Grid.Column="0" Content="查看上下文与推理档位" Padding="0" Margin="0" Click="ToggleContext_Click" HorizontalAlignment="Right" Background="Transparent" FontSize="12"/></Grid>
+                          
+                          <ItemsControl x:Name="ModelUsageChart" Margin="0"><ItemsControl.ItemTemplate>
+                              <DataTemplate>
+                                <Border Background="Transparent" BorderThickness="0" CornerRadius="9" Padding="0,8" Margin="0,0,0,1">
+                                  <Grid><Grid.ColumnDefinitions>
+                                      <ColumnDefinition Width="145"/>
+                                      <ColumnDefinition Width="*"/>
+                                      <ColumnDefinition Width="115"/>
+                                    </Grid.ColumnDefinitions>
+                                    
+                                    <StackPanel VerticalAlignment="Center">
+                                      <TextBlock Text="{Binding Model}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Efforts}"/>
+                                      <TextBlock Text="{Binding Efforts}" TextWrapping="Wrap" Foreground="{DynamicResource GlassMuted}" FontSize="12" Margin="0,3,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                    <ProgressBar Grid.Column="1" Height="7" Minimum="0" Maximum="100" Value="{Binding Percent}" Foreground="{Binding BarBrush}" Background="{DynamicResource GlassLine}" BorderThickness="0" Margin="15,0" VerticalAlignment="Center" MinHeight="7" ToolTip="{Binding PercentText}"/>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                      <TextBlock Text="{Binding TokenText}" FontSize="12" TextWrapping="NoWrap" TextAlignment="Right" HorizontalAlignment="Right"/>
+                                      <TextBlock Text="{Binding Quota}" Foreground="{DynamicResource GlassMuted}" FontSize="11" HorizontalAlignment="Right" Margin="0,3,0,0" ToolTip="{Binding Coverage}"/>
+                                    </StackPanel>
+                                  </Grid>
+                                </Border>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                            
+                          </ItemsControl>
+                        <StackPanel x:Name="ContextDetails" Visibility="Collapsed" Margin="0">
+                            <Grid Margin="0,0,0,4"><Grid.ColumnDefinitions>
+                                <ColumnDefinition/>
+                                <ColumnDefinition Width="Auto"/>
+                              </Grid.ColumnDefinitions>
+                              
+                              <TextBlock Text="{DynamicResource ContextOccupancy}" FontSize="12" Foreground="{DynamicResource GlassMuted}"/>
+                              <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                <TextBlock x:Name="AccumulatedContextValue" FontSize="13" FontWeight="SemiBold" Margin="0" TextWrapping="Wrap"/>
+                                <TextBlock Text=" / " Margin="3,0"/>
+                                <TextBlock x:Name="LatestContextValue" FontSize="13" FontWeight="SemiBold" Margin="0" TextWrapping="Wrap"/>
+                              </StackPanel>
+                            </Grid>
+                            <ProgressBar x:Name="ContextOccupancyBar" Height="5" Maximum="100" Foreground="{DynamicResource AccentInk}" Background="{DynamicResource GlassLine}" BorderThickness="0" Margin="0,6,0,0" MinHeight="5"/>
+                            <Expander Header="{DynamicResource PreviewContextDetails}" Margin="0,10,0,8">
+                              <StackPanel>
+                                <TextBlock Text="{DynamicResource CompactThreshold}" FontSize="12"/>
+                                <TextBlock x:Name="ContextWindowValue" FontSize="12" FontWeight="SemiBold" Margin="0,6" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="ContextStateDetail" Foreground="{DynamicResource GlassMuted}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                <ItemsControl x:Name="ProjectContextRows" Margin="0,0,0,12"><ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                      <Border BorderBrush="{DynamicResource GlassLine}" BorderThickness="0,1,0,0" Padding="0,10">
+                                        <StackPanel>
+                                          <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                                          <TextBlock Text="{Binding Detail}" FontSize="13" Foreground="{DynamicResource GlassMuted}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                        </StackPanel>
+                                      </Border>
+                                    </DataTemplate>
+                                  </ItemsControl.ItemTemplate>
+                                  
+                                </ItemsControl>
+                                <ItemsControl x:Name="ReasoningUsageRows"><ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                      <Border BorderBrush="{DynamicResource GlassLine}" BorderThickness="0,1,0,0" Padding="12,10" Margin="0,0,0,8">
+                                        <StackPanel>
+                                          <Grid><Grid.ColumnDefinitions>
+                                              <ColumnDefinition Width="160"/>
+                                              <ColumnDefinition/>
+                                              <ColumnDefinition Width="135"/>
+                                            </Grid.ColumnDefinitions>
+                                            
+                                            <TextBlock Text="{Binding Label}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Tokens}" Grid.Column="2" FontSize="14" FontWeight="SemiBold" TextAlignment="Right"/>
+                                          </Grid>
+                                          <TextBlock Text="{Binding Share}" Foreground="{DynamicResource GlassMuted}" FontSize="14" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                          <ProgressBar Height="8" Maximum="100" Value="{Binding Percent,Mode=OneWay}" Background="{DynamicResource GlassLine}" Foreground="{DynamicResource AccentInk}" BorderThickness="0" Margin="0,7,0,0"/>
+                                        </StackPanel>
+                                      </Border>
+                                    </DataTemplate>
+                                  </ItemsControl.ItemTemplate>
+                                  
+                                </ItemsControl>
+                                <TextBlock Text="{DynamicResource ContextBasis}" Foreground="{DynamicResource GlassMuted}" FontSize="12" TextWrapping="Wrap" Margin="0,10,0,12"/>
+                              </StackPanel>
+                            </Expander>
+                          </StackPanel></StackPanel>
+                      </Border><StackPanel x:Name="CallHistoryDetails" Visibility="Visible" Margin="0">
+                        <Grid Margin="0,0,0,14"><Grid.ColumnDefinitions>
+                            <ColumnDefinition/>
+                            <ColumnDefinition Width="Auto"/>
+                          </Grid.ColumnDefinitions>
+                          
+                          <TextBlock Text="{DynamicResource PreviewDailyCalls}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                          <local:CallDateRangePicker x:Name="TaskRangePicker" Grid.Column="1" Width="268" SelectionChanged="TaskRange_Changed"/>
+                        </Grid>
+                        <Grid Margin="0,0,0,9"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Orientation="Horizontal" Margin="0">
+                          <Button x:Name="TaskTokenTab" Content="Token" Click="TaskGraphToken_Click" Margin="0" Padding="10,7" FontSize="12"/>
+                          <Button x:Name="TaskQuotaTab" Content="{DynamicResource PreviewQuota}" Click="TaskGraphQuota_Click" Padding="10,7" FontSize="12"/>
+                          <Button x:Name="TaskSpeedTab" Content="{DynamicResource PreviewOutputSpeed}" Click="TaskGraphSpeed_Click" Padding="10,7" FontSize="12"/>
+                        </StackPanel><StackPanel Orientation="Horizontal" Margin="0" Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="平均输出" FontSize="12" Foreground="{DynamicResource GlassMuted}"/><TextBlock x:Name="TaskAverageSpeed" Text="—" FontSize="12" FontWeight="Normal" Margin="8,0,0,0"/></StackPanel></Grid>
+                        <local:UsageHistoryControl x:Name="TaskHistoryChart" Visibility="Visible" Margin="0"/>
+                        <local:OutputSpeedHistoryControl x:Name="TaskSpeedHistory" Visibility="Collapsed" Margin="0"/>
+                      </StackPanel>
+                      
+                      <Border BorderBrush="{DynamicResource GlassLine}" BorderThickness="0,1,0,0" Padding="0,22">
+                        <StackPanel>
+                          <Grid Margin="0,0,0,15"><Grid.ColumnDefinitions>
+                              <ColumnDefinition/>
+                              <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            
+                            <TextBlock x:Name="TurnPageLabel" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                              <Button x:Name="TurnPrevious" Content="‹" Click="TurnPrevious_Click" Width="32" Height="30"/>
+                              <Button x:Name="TurnNext" Content="›" Click="TurnNext_Click" Width="32" Height="30" Margin="6,0,0,0"/>
+                            </StackPanel>
+                          </Grid>
+                          <ItemsControl x:Name="TurnUsageRows" ItemTemplate="{StaticResource DefaultTurnRow}" Visibility="Visible"/>
+                        </StackPanel>
+                      </Border>
+                    </StackPanel>
+                  </ScrollViewer>
+                </Grid>
+              </Border>
+            </Grid>
+          </Grid>
+        </TabItem>
+        <TabItem x:Name="ForecastTab" AutomationProperties.Name="{DynamicResource DeskForecastNav}">
+          <TabItem.Header>
+            <StackPanel>
+              <TextBlock Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=TabItem}}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20" Text="&#xE9D2;" HorizontalAlignment="Center"/>
+              <TextBlock Text="{DynamicResource DeskForecastNav}" Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=TabItem}}" Margin="0,6,0,0" FontSize="12" HorizontalAlignment="Center"/>
+            </StackPanel>
+          </TabItem.Header>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly" Padding="30,24,30,32">
+            <StackPanel MaxWidth="1340">
+              <Grid Margin="0,0,0,24">
+                <TextBlock Text="{DynamicResource DeskPredictionsTitle}" Style="{StaticResource DeskPageTitle}"/>
+                <Button x:Name="TrendSwitch" Content="{DynamicResource DeskTrendButton}" Click="TrendSwitch_Click" Background="{DynamicResource GlassRaised}" Foreground="{DynamicResource AccentInk}" FontSize="13" HorizontalAlignment="Right" Padding="14,7"/>
+              </Grid>
+              <StackPanel x:Name="ForecastBody">
+              <Grid Margin="0,0,0,20">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="1.12*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                  <StackPanel Margin="0,0,26,0">
+                    <TextBlock Text="{DynamicResource WeeklyExhaustionHeading}" Style="{StaticResource DeskLabel}"/>
+                    <TextBlock x:Name="WeeklyExhaustionValue" Text="—" Foreground="{DynamicResource GlassInk}" FontSize="24" FontWeight="SemiBold" Margin="0,8,0,0" TextWrapping="Wrap" LineHeight="36" LineStackingStrategy="BlockLineHeight"/>
+                    <TextBlock x:Name="ForecastVerdict" FontSize="12" TextWrapping="Wrap" Margin="0,12,0,0" Foreground="#926C38"/>
+                    <TextBlock x:Name="WeeklyExhaustionDetail" Foreground="{DynamicResource GlassMuted}" FontSize="12" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                  </StackPanel>
+                <Border Grid.Column="1" x:Name="TodayBudgetCard" Padding="26,0,0,0" BorderThickness="1,0,0,0" BorderBrush="{DynamicResource GlassLine}">
+                  <StackPanel>
+                    <TextBlock x:Name="BudgetRemainingCaption" Text="{DynamicResource BudgetRemainingLabel}" Style="{StaticResource DeskLabel}"/>
+                    <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="36" Margin="0,8,0,0">
+                      
+                    <StackPanel Orientation="Horizontal"><TextBlock x:Name="BudgetRemainingValue" Text="—" FontSize="30" FontWeight="SemiBold" Foreground="{DynamicResource GlassInk}" TextWrapping="NoWrap" Margin="0" LineHeight="36" LineStackingStrategy="BlockLineHeight"/><TextBlock Text="Token" FontSize="12" Margin="5,0,0,4" VerticalAlignment="Bottom" Foreground="{DynamicResource GlassMuted}"/></StackPanel></Viewbox>
+                    <TextBlock x:Name="PreviewTodayUsed" FontSize="12" Foreground="{DynamicResource GlassMuted}" Margin="0,12,0,0"/><TextBlock x:Name="BudgetUsageState" Foreground="{DynamicResource GlassMuted}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" LineHeight="20"/>
+                    
+                  </StackPanel>
+                </Border>
+              </Grid>
+              <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource GlassLine}" Padding="0,18,0,20">
+                    <StackPanel x:Name="ForecastPanel" Visibility="Collapsed" Margin="0">
+                      <TextBlock Text="{DynamicResource DeskQuotaPath}" Foreground="{DynamicResource GlassInk}" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Top" Margin="0,0,0,-22" HorizontalAlignment="Left"/>
+                      <local:ForecastExplorer x:Name="ForecastExplorerView"/>
+                    </StackPanel>
+              </Border>
+              <TextBlock Text="{DynamicResource DeskModelsHeading}" FontSize="17" FontWeight="SemiBold" Margin="0,9,0,2"/>
+              <Border x:Name="EstimateBasisPanel" Visibility="Visible" BorderBrush="{DynamicResource GlassLine}" BorderThickness="0,0,0,1" Padding="0,8,0,20">
+                <StackPanel>
+                  <TextBlock x:Name="ModelEstimateBasis" Foreground="{DynamicResource GlassMuted}" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,10"/>
+                  <Grid Margin="0,6,0,0" Background="{DynamicResource GlassRaised}" MinHeight="34">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="1.05*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="2.1*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{DynamicResource DeskModel}" FontSize="12" Foreground="{DynamicResource GlassMuted}" Margin="12,0" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="{DynamicResource DeskExpected}" FontSize="12" Foreground="{DynamicResource GlassMuted}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" Text="{DynamicResource DeskRange}" FontSize="12" Foreground="{DynamicResource GlassMuted}" VerticalAlignment="Center"/>
+                  </Grid>
+                  <ItemsControl x:Name="ModelRemainingRows">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Border Padding="0,12" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource GlassLine}" Background="Transparent" ToolTipService.ShowDuration="30000">
+                          <Border.ToolTip><ToolTip MaxWidth="440"><TextBlock Text="{Binding Detail}" TextWrapping="Wrap"/></ToolTip></Border.ToolTip>
+                          <Grid>
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="1.05*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="2.1*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding Model}" FontSize="13" Foreground="{DynamicResource GlassInk}" FontWeight="SemiBold" Margin="12,0,8,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Estimate}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AccentInk}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+                            <TextBlock Grid.Column="2" Text="{Binding Summary}" FontSize="12" Foreground="{DynamicResource GlassMuted}" TextWrapping="Wrap" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <TextBlock Text="{DynamicResource DeskModelHelp}" FontSize="12" Foreground="{DynamicResource GlassMuted}" TextWrapping="Wrap" Margin="0,14,0,0"/>
+                  <TextBlock x:Name="WeeklyUsedTokenValue" TextWrapping="Wrap" Text="—" FontSize="12" Foreground="{DynamicResource GlassMuted}" Margin="0,10,0,0"/>
+                </StackPanel>
+              </Border>
+              </StackPanel>
+              <local:QuotaTrendControl x:Name="QuotaTrend" Visibility="Collapsed" Margin="0"/>
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="AutomationTab" AutomationProperties.Name="{DynamicResource DeskRulesNav}">
+          <TabItem.Header>
+            <StackPanel>
+              <TextBlock Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=TabItem}}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20" Text="&#xE7E8;" HorizontalAlignment="Center"/>
+              <TextBlock Text="{DynamicResource DeskRulesNav}" Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=TabItem}}" Margin="0,6,0,0" FontSize="12" HorizontalAlignment="Center"/>
+            </StackPanel>
+          </TabItem.Header>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly" Padding="30,24,30,32">
+            <StackPanel MaxWidth="1340">
+              <TextBlock Text="{DynamicResource DeskAutomationTitle}" Style="{StaticResource DeskPageTitle}" Margin="0,0,0,24"/>
+              <local:TaskShutdownPanel Margin="0,0,0,16"/>
+              <local:AutoPausePanel x:Name="PausePanel" Margin="0,0,0,10"/>
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
+        <TabItem x:Name="SettingsTab" Visibility="Collapsed">
+          <ContentControl x:Name="SettingsContent"/>
+        </TabItem>
+      </TabControl>
+      <Border Width="28" Height="28" CornerRadius="8" Background="Transparent" HorizontalAlignment="Center" VerticalAlignment="Top" Grid.RowSpan="2" Margin="0,10,0,0">
+        <Path Data="M8,4 L2,12 L8,20 M16,4 L22,12 L16,20 M14,2 L10,22" Width="22" Height="22" Stroke="{DynamicResource AccentInk}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform"/>
+      </Border>
+    <Grid x:Name="DailyDetailsLayer" KeyboardNavigation.TabNavigation="Cycle" MouseLeftButtonDown="DailyBackdrop_Click" Grid.RowSpan="2" Grid.ColumnSpan="2" Panel.ZIndex="20" Visibility="Collapsed" Background="#26344052"/></Grid>
+  </Border>
+</Window>
