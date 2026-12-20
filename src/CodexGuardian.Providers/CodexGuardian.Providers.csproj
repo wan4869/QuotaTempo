@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\CodexGuardian.Core\CodexGuardian.Core.csproj" />
+    <ProjectReference Include="..\CodexGuardian.Storage\CodexGuardian.Storage.csproj" />
+  </ItemGroup>
+
+  <ItemGroup><PackageReference Include="ZstdSharp.Port" Version="0.8.8" /></ItemGroup>
+
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="CodexGuardian.Tests" />
+  </ItemGroup>
+
+</Project>
