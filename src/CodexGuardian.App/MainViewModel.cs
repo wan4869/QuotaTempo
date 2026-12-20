@@ -99,6 +99,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public Advice? LatestAdvice { get; private set; }
     public IReadOnlyList<Advice> LatestAdvices { get; private set; } = [];
     public BurnRatePrediction LatestPrediction => _latestPrediction;
+    internal bool HasLiveUsage=>_conversationReport is not null;
     public TokenUsageReport TokenUsage { get; private set; } = new([]);
     public string? CurrentModel {get;private set;}
     public ModelSelection? CurrentSelection=>_tokenUsageReader.LatestModelSelection;

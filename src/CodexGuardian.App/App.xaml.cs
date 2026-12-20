@@ -13,8 +13,12 @@ namespace CodexGuardian.App;
 /// </summary>
 public partial class App : System.Windows.Application, IDisposable
 {
+    internal sealed record TaskPreview(string Key,string Title,long Start,long Tokens,double? Hit,double? Rate);
+    internal sealed record WidgetSnapshot(System.Text.Json.JsonElement Observation,int Count,TaskPreview[] Tasks);
+    internal WidgetSnapshot? StartupWidget {get;private set;}
     private bool _returnToWidget;
     private bool _openingFromWidget;
+    private string? _residentCenter;
     private System.IO.StreamWriter? _residentOutput;
     private string? _lastResidentState;
     private bool _monitorReady;
@@ -99,7 +103,13 @@ public partial class App : System.Windows.Application, IDisposable
         Settings = SettingsStore.Load();
         ModelPriceSync.Load();
         var commands=_returnToWidget ? new System.IO.StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8) : null;
-        var initialQuota=_returnToWidget ? AutoPause.RestoreObservation(Settings.AutoPause,commands?.ReadLine()) : null;
+        if(commands?.ReadLine() is {} line)
+        {
+            try{StartupWidget=System.Text.Json.JsonSerializer.Deserialize<WidgetSnapshot>(line);}
+            catch(System.Text.Json.JsonException){ /* Fall back to the live read. */ }
+        }
+        var initialQuota=StartupWidget?.Observation.ValueKind==System.Text.Json.JsonValueKind.Object
+            ? AutoPause.RestoreObservation(Settings.AutoPause,StartupWidget.Observation.GetRawText()) : null;
         Localization.Apply(Settings.LanguageCode);
         _floatingLanguage=Localization.LanguageCode;
         if(!_returnToWidget && Settings.FollowCodex)FollowCodexRegistration.TryApply(true);
@@ -109,7 +119,14 @@ public partial class App : System.Windows.Application, IDisposable
             mode=="quick" && Environment.GetEnvironmentVariable("QT_FRESH")=="1");
         _miniWindow=new MiniQuotaWindow(this,(MainWindow)MainWindow);
         _openingFromWidget=_returnToWidget && mode=="quick";
-        _miniWindow.ShowDocked(_openingFromWidget);
+        // A panel host uses the mini window only for receipt ownership and
+        // monitor geometry. Rust keeps the same visible widget and hit targets.
+        if(_returnToWidget)
+        {
+            _residentCenter=Environment.GetEnvironmentVariable("QT_ANCHOR");
+            _miniWindow.PrepareAnchor(_residentCenter);
+        }
+        else _miniWindow.ShowDocked();
         if(_returnToWidget && Environment.GetEnvironmentVariable("QT_MUTED")=="1")SetReceiptBatchMuted(true);
         if(_returnToWidget && Environment.GetEnvironmentVariable("QT_HIDDEN")=="1")HideMainWindow();
         if(mode=="quick")Dispatcher.BeginInvoke(ExpandQuickPanel);
@@ -184,13 +201,16 @@ public partial class App : System.Windows.Application, IDisposable
 
     private void PublishResidentState(string? ack=null)
     {
+        if(StartupWidget is not null && MainWindow is MainWindow current && current.ViewModel.HasLiveUsage)StartupWidget=null;
         if(_openingFromWidget || _residentOutput is null || IsShuttingDown || MainWindow is not MainWindow monitor)return;
         var snapshot=monitor.ViewModel.LatestSnapshot;
         var state=System.Text.Json.JsonSerializer.Serialize(new {
+            Expanded=_trayPanel?.IsVisible==true,Refreshing=monitor.ViewModel.IsRefreshing,
             Panel=true,Ack=ack,Hidden=IsMainWindowHiddenByUser,Muted=ReceiptBatchMuted,Low=AutoPause.Low,
             Previous=Observation(AutoPause.Previous),Snapshot=Observation(snapshot),
             Failed=snapshot?.RefreshFailed??_monitorReady,
-            Display=new{Settings.TrayQuota,Settings.TrayIconStyle,Settings.LowQuotaThreshold}
+            Display=new{Settings.TrayQuota,Settings.TrayIconStyle,Settings.LowQuotaThreshold,
+                Settings.TrayAppearance,Settings.NumberDisplayMode,Settings.NumberGroupingMode,Settings.ReduceMotion}
         });
         if(ack is null && state==_lastResidentState)return;
         try{_residentOutput.WriteLine(state);_lastResidentState=state;}
@@ -210,20 +230,32 @@ public partial class App : System.Windows.Application, IDisposable
                     {
                         if(IsShuttingDown)return;
                         _idleTicks=0;
-                        switch(command)
+                        var action=command.Split(':',2);
+                        switch(action[0])
                         {
+                            case "quick":
+                                if(action.Length==2)_residentCenter=action[1];
+                                if(!IsMainWindowHiddenByUser)ExpandQuickPanel();
+                                break;
+                            case "refresh": _=RefreshFromWidgetAsync();break;
                             case "toggle": ToggleMainWindowVisibility();break;
                             case "dashboard": ShowDashboard();break;
                             case "settings": ShowSettings();break;
                             case "exit": RequestExit();return;
                         }
-                        PublishResidentState(command);
+                        PublishResidentState(action[0]);
                     });
                 }
             }
             catch(Exception ex) when(ex is System.IO.IOException or OperationCanceledException){ }
         }
         if(!Dispatcher.HasShutdownStarted)_=Dispatcher.BeginInvoke(RequestExit);
+    }
+
+    private async Task RefreshFromWidgetAsync()
+    {
+        if(MainWindow is MainWindow monitor)await monitor.RefreshFromTrayAsync();
+        if(!IsShuttingDown)PublishResidentState();
     }
 
     private void AppServer_Updated()=>Dispatcher.BeginInvoke(async ()=>await ((MainWindow)MainWindow).RefreshFromTrayAsync());
@@ -235,7 +267,7 @@ public partial class App : System.Windows.Application, IDisposable
         StopTransition();
         _trayPanel?.Dismiss();
         _hiddenHandle?.Hide();
-        _miniWindow?.ShowDocked();
+        if(!_returnToWidget)_miniWindow?.ShowDocked();
         PublishResidentState();
     }
     private void StopTransition()
@@ -252,7 +284,9 @@ public partial class App : System.Windows.Application, IDisposable
     public async void CollapseQuickPanel()=>await SetQuickPanelExpandedAsync(false);
     private async Task SetQuickPanelExpandedAsync(bool expanded)
     {
+        if(expanded && IsMainWindowHiddenByUser)return;
         _panelRequested=expanded;
+        _idleTicks=0;
         if(_transitioning)return;
         if(MainWindow is not MainWindow monitor || _miniWindow is null)return;
         _transitioning=true;
@@ -265,12 +299,13 @@ public partial class App : System.Windows.Application, IDisposable
                 if(_panelRequested)
                 {
                     _trayPanel ??= new TrayPanelWindow(this,monitor);
-                    if(!_openingFromWidget)await WindowTransition.AnimateAsync(_miniWindow,false,Settings.ReduceMotion);
+                    if(!_returnToWidget)await WindowTransition.AnimateAsync(_miniWindow,false,Settings.ReduceMotion);
                     if(transitionVersion!=_panelTransitionVersion)break;
                     if(IsMainWindowHiddenByUser)break;
-                    if(!_panelRequested){_miniWindow.ShowDocked();break;}
-                    var anchor=_openingFromWidget ? Environment.GetEnvironmentVariable("QT_ANCHOR") : null;
-                    _miniWindow.Hide();_trayPanel.ShowBelow(_miniWindow,true,anchor);
+                    if(!_panelRequested){if(!_returnToWidget)_miniWindow.ShowDocked();break;}
+                    if(_returnToWidget)_miniWindow.PrepareAnchor(_residentCenter);
+                    else _miniWindow.Hide();
+                    _trayPanel.ShowBelow(_miniWindow,true,_residentCenter);
                     _openingFromWidget=false;
                     PublishResidentState();
                     await WindowTransition.AnimateAsync(_trayPanel,true,Settings.ReduceMotion);
@@ -283,8 +318,13 @@ public partial class App : System.Windows.Application, IDisposable
                     if(transitionVersion!=_panelTransitionVersion)break;
                     if(IsMainWindowHiddenByUser)break;
                     if(!_returnToWidget)_miniWindow.MatchCollapseButton(_trayPanel!.CollapseButtonCenter);
-                    _trayPanel!.Dismiss();_miniWindow.ShowDocked(true);
-                    await WindowTransition.AnimateAsync(_miniWindow,true,Settings.ReduceMotion);
+                    _trayPanel!.Dismiss();
+                    if(_returnToWidget)PublishResidentState();
+                    else
+                    {
+                        _miniWindow.ShowDocked(true);
+                        await WindowTransition.AnimateAsync(_miniWindow,true,Settings.ReduceMotion);
+                    }
                     if(transitionVersion!=_panelTransitionVersion)break;
                     System.Windows.Input.Mouse.Synchronize();
                 }
@@ -301,14 +341,17 @@ public partial class App : System.Windows.Application, IDisposable
         if(_miniWindow is { } mini)
         {
             mini.HideReceiptWithWidget();
-            _hiddenHandle??=new HiddenWidgetHandle(ShowMainWindow);
-            _hiddenHandle.ShowFrom(mini,Settings.ReduceMotion);
+            if(!_returnToWidget)
+            {
+                _hiddenHandle??=new HiddenWidgetHandle(ShowMainWindow);
+                _hiddenHandle.ShowFrom(mini,Settings.ReduceMotion);
+            }
         }
         PublishResidentState();
     }
     public void ToggleMainWindowVisibility()
     {
-        if(_miniWindow?.IsVisible==true || _trayPanel?.IsVisible==true) HideMainWindow();else ShowMainWindow();
+        if(!IsMainWindowHiddenByUser) HideMainWindow();else ShowMainWindow();
     }
     public async Task<bool> SavePinAsync(bool dashboard,bool pinned)
     {
@@ -424,11 +467,12 @@ public partial class App : System.Windows.Application, IDisposable
             _trayPanel?.Dismiss();_trayPanel?.Close();_trayPanel=null;
             mini.Close();_miniWindow=new MiniQuotaWindow(this,monitor);
             if(IsMainWindowHiddenByUser)_hiddenHandle?.RefreshAppearance(_miniWindow);
-            if(showMini || showPanel){_miniWindow.ShowDocked();_miniWindow.Left=left;_miniWindow.Top=top;}
+            if(_returnToWidget)_miniWindow.PrepareAnchor(_residentCenter);
+            else if(showMini || showPanel){_miniWindow.ShowDocked();_miniWindow.Left=left;_miniWindow.Top=top;}
             if(showPanel)
             {
                 _trayPanel=new TrayPanelWindow(this,monitor);
-                _trayPanel.ShowBelow(_miniWindow);_miniWindow.Hide();
+                _trayPanel.ShowBelow(_miniWindow,false,_residentCenter);_miniWindow.Hide();
             }
         }
         _dashboardWindow?.ApplyLanguage();RefreshTrayLocalization();UpdateTray();
@@ -474,7 +518,8 @@ public partial class App : System.Windows.Application, IDisposable
         StopTransition();
         if(!_returnToWidget && _trayPanel?.IsVisible==true)_miniWindow?.MatchCollapseButton(_trayPanel.CollapseButtonCenter);
         _trayPanel?.Dismiss();
-        if(!IsMainWindowHiddenByUser)_miniWindow?.ShowDocked();
+        if(!_returnToWidget && !IsMainWindowHiddenByUser)_miniWindow?.ShowDocked();
+        PublishResidentState();
         if (_dashboardWindow is null)
         {
             _dashboardWindow = new DashboardWindow(_initialRead);

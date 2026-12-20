@@ -18,7 +18,7 @@ public sealed class QuotaObservationControl : StackPanel
     public QuotaObservationControl(bool showTitle=true)
     {
         _explorer.UseCompactHeader(showTitle ? Localization.Pick("额度记录","Quota history") : Localization.Pick("周期记录","Cycle history"));
-        _explorer.SetObservations(new([],[],0,true,_now.AddHours(-24),_now),false);
+        _explorer.SetObservations(new([],[],0,true,_now.AddHours(-24),_now),false,loading:!showTitle);
         _explorer.ObservationViewportChanged+=ShowSummary;
         Children.Add(_explorer);Children.Add(_summary);Children.Add(_range);_summary.Visibility=Visibility.Collapsed;_range.Visibility=Visibility.Collapsed;
     }
@@ -42,7 +42,11 @@ public sealed class QuotaObservationControl : StackPanel
             RenderHistory();
         }
         catch(Exception error) when(error is System.IO.IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
-        {if(request==_request)_summary.Text=Localization.Pick("历史暂时读取失败，请稍后刷新","History unavailable; refresh to retry");}
+        {
+            if(request!=_request)return;
+            if(_target is null)RenderHistory();
+            _summary.Text=Localization.Pick("历史暂时读取失败，请稍后刷新","History unavailable; refresh to retry");
+        }
     }
     private void RenderHistory()
     {

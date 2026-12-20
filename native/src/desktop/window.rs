@@ -176,7 +176,22 @@ impl State {
             return;
         }
         self.hidden = !self.hidden;
+        self.sync_widget(h);
+    }
+    pub(super) unsafe fn sync_widget(&mut self, h: HWND) {
         self.hover = 0;
+        self.pressed = 0;
+        self.slide = None;
+        self.drag = None;
+        if GetCapture() == h {
+            ReleaseCapture();
+        }
+        if self.expanded {
+            ShowWindow(h, SW_HIDE);
+            SetWindowTextW(h, w!("QuotaTempo.Tray"));
+            return;
+        }
+        self.dpi = GetDpiForWindow(h).max(96) as f64 / 96.;
         SetWindowTextW(
             h,
             if self.hidden {
@@ -186,7 +201,10 @@ impl State {
             },
         );
         self.position(h, false);
-        Canvas::show(h, self, null_mut())
+        Canvas::show(h, self, null_mut());
+        if IsWindowVisible(h) == 0 {
+            ShowWindow(h, SW_SHOWNOACTIVATE);
+        }
     }
     pub(super) unsafe fn icon(&mut self, h: HWND, remove: bool) {
         let mut info = NOTIFYICONDATAW {
@@ -379,12 +397,6 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
         let x = (lp as i16 as f64 / s.dpi) as i32;
         let y = ((lp >> 16) as i16 as f64 / s.dpi) as i32;
         match msg {
-            WM_TIMER | UPDATE if s.host.is_some() => {
-                s.update(h);
-                if msg == WM_TIMER && wp == 1 {
-                    s.icon(h, false)
-                }
-            }
             WM_TIMER if wp == 2 => {
                 if let Some((start, end, ms)) = s.slide {
                     let t = ((now() - ms) as f64 / 115.).clamp(0., 1.);
@@ -405,7 +417,7 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
                 }
             }
             WM_TIMER if wp == 3 => {
-                if !s.hidden {
+                if !s.hidden && !s.expanded {
                     Canvas::show(h, s, null_mut())
                 }
                 if s.spinning.is_none()
@@ -429,17 +441,17 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
                         SetTimer(h, 3, 25, None);
                     }
                 }
-                if before != s.layout() && s.drag.is_none() {
+                if !s.expanded && before != s.layout() && s.drag.is_none() {
                     s.position(h, false)
                 }
-                if !s.hidden && msg == UPDATE {
+                if !s.hidden && !s.expanded && msg == UPDATE {
                     Canvas::show(h, s, null_mut())
                 }
                 if msg == WM_TIMER || before != s.layout() {
                     s.icon(h, false)
                 }
             }
-            WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED if s.host.is_some() => {}
+            WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED if s.expanded => {}
             WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
                 s.dark = dark(&s.prefs);
                 s.dpi = GetDpiForWindow(h).max(96) as f64 / 96.;
@@ -452,7 +464,7 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
             }
             WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_MOUSEMOVE | WM_RBUTTONUP
             | WM_MOUSEWHEEL
-                if s.host.is_some() => {}
+                if s.expanded => {}
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let id = s.hit(x, y);
                 if msg == WM_LBUTTONDBLCLK && id >= 10 {
@@ -534,7 +546,7 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
                             Canvas::show(h, s, null_mut())
                         }
                         2 | 4 => s.toggle(h),
-                        3 => s.open("quick"),
+                        3 => s.expand(h),
                         _ => {}
                     }
                 }

@@ -199,9 +199,11 @@ public sealed class TrayPanelWindow : Window
     public void ShowBelow(Window anchor,bool forTransition=false,string? physicalCenter=null)
     {
         _residentAnchor=null;
-        if(physicalCenter?.Split(',') is [var x,var y] && int.TryParse(x,out var px) && int.TryParse(y,out var py)
-            && PresentationSource.FromVisual(anchor)?.CompositionTarget is {} target)
-            _residentAnchor=target.TransformFromDevice.Transform(new Point(px,py));
+        if(physicalCenter?.Split(',') is [var x,var y] && int.TryParse(x,out var px) && int.TryParse(y,out var py))
+        {
+            var transform=PresentationSource.FromVisual(anchor)?.CompositionTarget?.TransformFromDevice??Matrix.Identity;
+            _residentAnchor=transform.Transform(new Point(px,py));
+        }
         if(_anchor is MiniQuotaWindow old)old.DockChanged-=Anchor_DockChanged;
         _anchor=anchor;_workArea=null;
         if(anchor is MiniQuotaWindow mini)mini.DockChanged+=Anchor_DockChanged;
@@ -215,7 +217,7 @@ public sealed class TrayPanelWindow : Window
         {
             var anchorArea=MiniQuotaWindow.WorkAreaFor(anchor);
             MaxHeight=Math.Max(160,anchorArea.Height-24);
-            var position=WindowDocking.FollowEdge(anchorArea,new Rect(anchor.Left,anchor.Top,anchor.ActualWidth,anchor.ActualHeight),ActualWidth,ActualHeight,AnchorDock);
+            var position=_residentAnchor??WindowDocking.FollowEdge(anchorArea,new Rect(anchor.Left,anchor.Top,anchor.ActualWidth,anchor.ActualHeight),ActualWidth,ActualHeight,AnchorDock);
             if(anchor is MiniQuotaWindow miniature && _collapseButton.ActualWidth>0)
             {
                 var target=_residentAnchor??miniature.ExpandButtonCenter;var local=_collapseButton.TranslatePoint(new System.Windows.Point(_collapseButton.ActualWidth/2,_collapseButton.ActualHeight/2),this);
@@ -239,7 +241,8 @@ public sealed class TrayPanelWindow : Window
 
         foreach(var badge in _drops.Values)LiveWindowFeedback.ExpireDrop(badge,now);
         if(_creditDrop is not null)LiveWindowFeedback.ExpireDrop(_creditDrop,now);
-        var count=_monitor.ViewModel.WorkingTaskCount;
+        var preview=_monitor.ViewModel.HasLiveUsage ? null : _app.StartupWidget;
+        var count=preview?.Count??_monitor.ViewModel.WorkingTaskCount;
         if(count!=_lastTaskCount)
         {
             _lastTaskCount=count;
@@ -256,7 +259,8 @@ public sealed class TrayPanelWindow : Window
         }
         if(snapshot is not null && _budgetView is not null && (force || _budgetReport!=_monitor.ViewModel.TokenUsage || _budgetModel!=_monitor.ViewModel.CurrentModel || _budgetSelection!=_monitor.ViewModel.CurrentSelection || now-_budgetReadAt>=TimeSpan.FromSeconds(30)))
         {_budgetReadAt=now;_budgetReport=_monitor.ViewModel.TokenUsage;_budgetModel=_monitor.ViewModel.CurrentModel;_budgetSelection=_monitor.ViewModel.CurrentSelection;_= _budgetView.RefreshAsync(snapshot,_app.DailyBudget,settings.EnablePersonalizedAnalysis,_budgetReport,_budgetModel,_budgetSelection);}
-        UpdateTaskSummary(_monitor.ViewModel.ActiveConversations,now);
+        UpdateTaskSummary(preview?.Tasks??_monitor.ViewModel.ActiveConversations.Take(3).Select(t=>
+            new App.TaskPreview(t.Key,t.Title,t.Session.StartedAt.ToUnixTimeMilliseconds(),t.Tokens,t.CacheHitPercent,t.OutputRate(now))).ToArray(),now);
         var previousSnapshot=_rendered;_rendered=snapshot;
         if(_extraBalance is not null){_extraBalance.Text=QuotaBalanceDisplay.Format(snapshot);_extraBalance.ToolTip=QuotaBalanceDisplay.Details(snapshot);}
         if(_creditDrop is not null && previousSnapshot?.AccountScope==snapshot?.AccountScope &&
@@ -267,7 +271,7 @@ public sealed class TrayPanelWindow : Window
         {_historyReadAt=now;_= _historyView.SetSnapshotAsync(snapshot);}
         var report=_monitor.ViewModel.TokenUsage;var date=BeijingUsage.Date(now);
         if(_todayTokens is not null && (force || _tokenReport!=report || _tokenDate!=date))
-        {_tokenReport=report;_tokenDate=date;UpdateTodayUsage(report,now);}
+        {_tokenReport=_monitor.ViewModel.HasLiveUsage ? report : null;_tokenDate=date;UpdateTodayUsage(report,now);}
         if(snapshot is null) return;
         foreach(var target in QuotaDisplayPolicy.Targets(snapshot))
         {
@@ -293,10 +297,9 @@ public sealed class TrayPanelWindow : Window
             }
         }
     }
-    private void UpdateTaskSummary(IReadOnlyList<CodexGuardian.Providers.ConversationUsage> active,DateTimeOffset now)
+    private void UpdateTaskSummary(App.TaskPreview[] visibleTasks,DateTimeOffset now)
     {
-        _taskSummary.Visibility=active.Count>0 ? Visibility.Visible : Visibility.Collapsed;
-        var visibleTasks=active.Take(3).ToArray();
+        _taskSummary.Visibility=visibleTasks.Length>0 ? Visibility.Visible : Visibility.Collapsed;
         if(!_taskViews.Keys.SequenceEqual(visibleTasks.Select(task=>task.Key)))
         {
             _taskViews.Clear();_taskSummary.Children.Clear();
@@ -312,9 +315,9 @@ public sealed class TrayPanelWindow : Window
         foreach(var task in visibleTasks)
         {
             var view=_taskViews[task.Key];view.Title.Text=task.Title;view.Title.ToolTip=task.Title;
-            var duration=now-task.Session.StartedAt;view.Time.Text=duration.TotalHours>=1 ? $"{(int)duration.TotalHours}:{duration.Minutes:00}:{duration.Seconds:00}" : $"{duration.Minutes:00}:{duration.Seconds:00}";
+            var duration=TimeSpan.FromMilliseconds(Math.Max(0,now.ToUnixTimeMilliseconds()-task.Start));view.Time.Text=duration.TotalHours>=1 ? $"{(int)duration.TotalHours}:{duration.Minutes:00}:{duration.Seconds:00}" : $"{duration.Minutes:00}:{duration.Seconds:00}";
             view.Amount.Text=NumberDisplay.Compact(task.Tokens)+" Token";
-            view.Speed.Text=task.OutputRate(now) is {} speed ? $"{speed:0.#} Token/s" : "— Token/s";view.Detail.Text="缓存命中 "+(task.CacheHitPercent is {} hit ? $"{hit:0.0}%" : "—");view.Cache.Value=task.CacheHitPercent??0;
+            view.Speed.Text=task.Rate is {} speed ? $"{speed:0.#} Token/s" : "— Token/s";view.Detail.Text="缓存命中 "+(task.Hit is {} hit ? $"{hit:0.0}%" : "—");view.Cache.Value=task.Hit??0;
         }
     }
     private void SetAppearance()
@@ -392,6 +395,12 @@ public sealed class TrayPanelWindow : Window
     private void UpdateTodayUsage(TokenUsageReport report,DateTimeOffset now)
     {
         if(_todayTokens is null)return;
+        if(!_monitor.ViewModel.HasLiveUsage)
+        {
+            _todayTokens.Text="—";_todayTokens.ToolTip=null;
+            if(_todayCost is not null)_todayCost.Text=Localization.Pick("读取中…","Loading…");
+            return;
+        }
         var rows=report.Rows.Where(r=>BeijingUsage.Date(r.Timestamp)==BeijingUsage.Date(now) && r.Timestamp<=now).ToArray();
         _todayTokens.Text=NumberDisplay.Compact(rows.Sum(r=>r.Usage.TotalTokens));
         if(_todayCost is not null)_todayCost.Text=CostDisplay.FromRows(rows);

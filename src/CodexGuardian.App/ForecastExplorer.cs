@@ -31,6 +31,7 @@ public sealed class ForecastExplorer : StackPanel
     private bool _settingHistory;
     private bool _showHistorySelection;
     private bool _observational;
+    private bool _loadingObservations;
     private ObservedQuotaSeries? _observations;
     private bool _currentCycle=true;
     public event Action<ObservedQuotaSeries>? ObservationViewportChanged;
@@ -111,8 +112,9 @@ public sealed class ForecastExplorer : StackPanel
         _points=points;_first=points.Count>0 ? points[0].At : default;_last=points.Count>0 ? points[^1].At : default;
         _cursor.SmallChange=1;_cursor.TickFrequency=1;_cursor.Maximum=points.Count<2 ? 0 : (_last-_first).TotalHours;_cursor.IsEnabled=points.Count>1;Draw();
     }
-    public void SetObservations(ObservedQuotaSeries series,bool currentCycle=true)
+    public void SetObservations(ObservedQuotaSeries series,bool currentCycle=true,bool loading=false)
     {
+        _loadingObservations=loading;
         _forecastScenario=false;
         var selectedAt=_first.AddHours(_cursor.Value);
         var changedScope=_currentCycle!=currentCycle;_currentCycle=currentCycle;
@@ -161,9 +163,9 @@ public sealed class ForecastExplorer : StackPanel
     }
     private void Draw()
     {
-        if(_compact)_chart.Height=_points.Count==0 ? 42 : 104;
+        if(_compact)_chart.Height=_points.Count==0 && !_loadingObservations ? 42 : 104;
         if(_detail.Parent is System.Windows.Controls.Panel previousBody)previousBody.Children.Remove(_detail);
-        _chart.Children.Clear();_historyShapes.Clear();_bubble=null;_cursorLine=null;_levelLine=null;if(_points.Count==0 || !_historical && !_observational && _points.Count<2 || _chart.ActualWidth<80){_detail.Text=_observational ? Localization.Pick("暂无额度观测","No quota observations") : _historical ? Localization.Pick("暂无输出速度记录","No output speed records") : Localization.Pick("等待有效预测","Waiting for a valid forecast");_detail.Foreground=Brushes.SlateGray;_chart.Children.Add(_detail);return;}
+        _chart.Children.Clear();_historyShapes.Clear();_bubble=null;_cursorLine=null;_levelLine=null;if(_points.Count==0 || !_historical && !_observational && _points.Count<2 || _chart.ActualWidth<80){_detail.Text=_loadingObservations ? Localization.Pick("正在读取周期记录…","Loading cycle history…") : _observational ? Localization.Pick("暂无额度观测","No quota observations") : _historical ? Localization.Pick("暂无输出速度记录","No output speed records") : Localization.Pick("等待有效预测","Waiting for a valid forecast");_detail.Foreground=Brushes.SlateGray;_chart.Children.Add(_detail);return;}
         var first=_first;var last=_last;var total=(last-first).TotalHours;
         var hours=_historical ? total : SelectedSpan;
         hours=_historical ? Math.Max(1,total) : Math.Max(_observational ? 1d/3600 : 1,Math.Min(hours,total));

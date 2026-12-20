@@ -70,6 +70,7 @@ struct State {
     tx: Sender<Event>,
     reader: Sender<(usize, i64)>,
     host: Option<panels::Host>,
+    expanded: bool,
     icon_registered: bool,
     tray_tip: String,
     mode: Option<&'static str>,
@@ -152,6 +153,7 @@ impl State {
             next,
             since: now(),
             host: None,
+            expanded: false,
             icon_registered: false,
             tray_tip: String::new(),
             mode: None,
@@ -226,7 +228,11 @@ impl State {
                 SetTimer(h, 3, 25, None);
             }
         }
-        self.refresh(h)
+        if self.host.is_some() {
+            self.open("refresh")
+        } else {
+            self.refresh(h)
+        }
     }
     fn refresh(&mut self, h: HWND) {
         if self.busy {
@@ -248,6 +254,11 @@ impl State {
     fn tick(&mut self, h: HWND) {
         if !self.reading {
             self.reading = self.reader.send((h as usize, self.since)).is_ok()
+        }
+        // The resident owns the rows and their hit targets even while the
+        // panel process is handling quota reads, receipts or settings.
+        if self.host.is_some() {
+            return;
         }
         if now() >= self.next {
             self.refresh(h)
@@ -324,7 +335,6 @@ impl State {
             match event {
                 Event::Panel(message) => self.panel_message(h, message),
                 Event::Closed(code) => self.panel_closed(h, code),
-                Event::Tasks(_) if self.host.is_some() => self.reading = false,
                 Event::Quota(_) if self.host.is_some() => self.busy = false,
                 Event::Tasks(observation) => {
                     self.reading = false;
@@ -332,7 +342,9 @@ impl State {
                         self.tasks.retain(|task| now() - task.start < 300000);
                         continue;
                     };
-                    if self.prefs["ReduceMotion"] != true
+                    if !self.expanded
+                        && !self.hidden
+                        && self.prefs["ReduceMotion"] != true
                         && items.iter().any(|item| {
                             self.tasks.iter().any(|t| {
                                 t.start == item.start
@@ -348,6 +360,7 @@ impl State {
                     self.tasks = items;
                     self.scroll = self.scroll.min(self.tasks.len().saturating_sub(3));
                     if done
+                        && self.host.is_none()
                         && !self.muted
                         && self.prefs["ReceiptEnabled"] != false
                         && (!self.hidden

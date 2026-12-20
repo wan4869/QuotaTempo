@@ -99,8 +99,6 @@ impl Canvas {
             if bold {
                 if size > 16 {
                     700
-                } else if s.is_ascii() {
-                    400
                 } else {
                     600
                 }
@@ -113,7 +111,7 @@ impl Canvas {
             DEFAULT_CHARSET as u32,
             0,
             0,
-            ANTIALIASED_QUALITY as u32,
+            CLEARTYPE_QUALITY as u32,
             0,
             if s.is_ascii() {
                 if bold && size <= 16 {
@@ -130,25 +128,17 @@ impl Canvas {
         let text = wide(s);
         let mut extent = SIZE::default();
         GetTextExtentPoint32W(self.dc, text.as_ptr(), text.len() as i32 - 1, &mut extent);
-        // Improve contrast on small, grayscale Segoe UI digits at 96 DPI.
-        let passes = if bold && s.is_ascii() && size <= 13 && self.scale <= 1.25 {
-            2
-        } else {
-            1
-        };
-        for _ in 0..passes {
-            DrawTextW(
-                self.dc,
-                text.as_ptr(),
-                -1,
-                &mut rect,
-                DT_SINGLELINE
-                    | DT_NOPREFIX
-                    | DT_END_ELLIPSIS
-                    | DT_VCENTER
-                    | if right { DT_RIGHT } else { 0 },
-            );
-        }
+        DrawTextW(
+            self.dc,
+            text.as_ptr(),
+            -1,
+            &mut rect,
+            DT_SINGLELINE
+                | DT_NOPREFIX
+                | DT_END_ELLIPSIS
+                | DT_VCENTER
+                | if right { DT_RIGHT } else { 0 },
+        );
         SelectObject(self.dc, old);
         DeleteObject(f);
         (extent.cx as f64 / self.scale).round() as i32

@@ -138,6 +138,19 @@ public sealed class MiniQuotaWindow : Window
         _refresh.Margin=_hide.Margin=new Thickness(0,0,3,0);
         RefreshView();
     }
+    internal void PrepareAnchor(string? physicalCenter)
+    {
+        Title="QuotaTempo.PanelAnchor";
+        var hwnd=new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle();
+        if(physicalCenter?.Split(',') is [var x,var y] && int.TryParse(x,out var px) && int.TryParse(y,out var py))
+        {
+            SetWindowPos(hwnd,IntPtr.Zero,px-160,py-30,0,0,0x0015);
+            if(_positionStore.Load() is { Edge: { } edge } state)
+                Dock=new(edge,Math.Clamp(state.EdgeOffset,0,1));
+        }
+        RefreshAppearance();
+    }
+
     public void ShowDocked(bool forTransition=false)
     {
         WindowTransition.Cancel(this);StopSnap();BeginAnimation(OpacityProperty,null);Opacity=forTransition ? 0 : 1;Show();UpdateLayout();
