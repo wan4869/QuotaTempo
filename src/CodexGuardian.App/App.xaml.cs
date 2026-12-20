@@ -97,6 +97,7 @@ public partial class App : System.Windows.Application, IDisposable
         var dashboard=mode is "dashboard" or "settings" || e.Args.Contains("--dashboard",StringComparer.OrdinalIgnoreCase);
         if(dashboard && mode!="settings")_initialRead=new();
         Settings = SettingsStore.Load();
+        ModelPriceSync.Load();
         var commands=_returnToWidget ? new System.IO.StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8) : null;
         var initialQuota=_returnToWidget ? AutoPause.RestoreObservation(Settings.AutoPause,commands?.ReadLine()) : null;
         Localization.Apply(Settings.LanguageCode);
@@ -145,11 +146,13 @@ public partial class App : System.Windows.Application, IDisposable
         _trayTimer.Tick+=async (_,_)=>
         {
             if(CostDisplay.RefreshDue)_=RefreshRatesOnScheduleAsync();
+            if(ModelPriceSync.Due(((MainWindow)MainWindow).ViewModel.CurrentModel))_=RefreshPricesAsync();
             await ((MainWindow)MainWindow).ViewModel.RefreshLiveUsageAsync(Settings.HighResponseTokenThreshold);
             if(!IsShuttingDown){UpdateTray();if(TaskShutdown.Enabled)await TaskShutdown.CheckAsync(((MainWindow)MainWindow).ViewModel.Conversations.Select(c=>c.Session).ToArray(),DateTimeOffset.UtcNow);}
             if(_returnToWidget && !IsShuttingDown)TryReturnToWidget();
         };_trayTimer.Start();
         _=RefreshRatesOnScheduleAsync();
+        _=RefreshPricesAsync();
         Dispatcher.BeginInvoke(async ()=>
         {
             await ((MainWindow)MainWindow).StartMonitoringAsync();
@@ -432,6 +435,21 @@ public partial class App : System.Windows.Application, IDisposable
         if(_settingsWindow is {IsVisible:true} settings)settings.Activate();
     }
     public void RefreshEquivalentValues(){_dashboardWindow?.ApplyLanguage();_trayPanel?.RefreshView(force:true);_settingsWindow?.RefreshRateStatus();}
+    private async Task RefreshPricesAsync()
+    {
+        var revision=ApiEquivalentCost.Revision;
+        var refresh=ModelPriceSync.RefreshAsync(((MainWindow)MainWindow).ViewModel.CurrentModel);
+        _settingsWindow?.RefreshRateStatus();
+        await refresh;
+        if(IsShuttingDown)return;
+        _settingsWindow?.RefreshRateStatus();
+        if(revision!=ApiEquivalentCost.Revision)
+        {
+            RefreshEquivalentValues();
+            _dashboardWindow?.RefreshPricing();
+            _miniWindow?.RefreshView();
+        }
+    }
     private async Task RefreshRatesOnScheduleAsync()
     {
         await CostDisplay.RefreshDailyAsync();

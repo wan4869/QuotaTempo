@@ -66,7 +66,7 @@ public sealed class ConversationToastWindow : Window
         AddRule(_usageBody);AddRow(_usageBody,"调用模型",_model);AddRow(_usageBody,Localization.Pick("推理档位","Reasoning effort"),_effort);AddRule(_usageBody);
         var tokenHead=new Grid();tokenHead.ColumnDefinitions.Add(new());tokenHead.ColumnDefinitions.Add(new(){Width=GridLength.Auto});tokenHead.Children.Add(new TextBlock{Text="Token",FontSize=12});var callLabel=new TextBlock{Text=Localization.Pick("本次调用","This turn"),FontSize=11};Grid.SetColumn(callLabel,1);tokenHead.Children.Add(callLabel);_usageBody.Children.Add(tokenHead);_amount.Margin=new Thickness(0,7,0,11);_usageBody.Children.Add(_amount);
         AddRow(_usageBody,Localization.Pick("输入 / 输出","Input / output"),_io);AddRow(_usageBody,Localization.Pick("缓存命中","Cache hits"),_cache);_cacheBar.Foreground=new SolidColorBrush(Color.FromRgb(148,169,125));_cacheBar.Background=new SolidColorBrush(Color.FromRgb(237,239,232));_usageBody.Children.Add(_cacheBar);
-        AddRow(_usageBody,Localization.Pick("输出速度","Output speed"),_speed);AddRow(_usageBody,Localization.Pick("API 等价价值","API equivalent"),_value);AddRule(_usageBody);
+        AddRow(_usageBody,Localization.Pick("输出速度","Output speed"),_speed);AddRow(_usageBody,Localization.Pick("API 参考金额","API estimate"),_value);AddRule(_usageBody);
         AddRow(_usageBody,Localization.Pick("本次消耗 · 周额度","Turn · weekly quota"),_consumed);AddRow(_usageBody,Localization.Pick("本周剩余","Weekly remaining"),_weekly);AddRow(_usageBody,Localization.Pick("5 小时剩余","5-hour remaining"),_fiveHour);_usageBody.Children.Add(new TextBlock{Text=Localization.Pick("本次额度为估算值","Turn quota is estimated"),FontSize=9,Foreground=Brushes.Gray,Margin=new Thickness(0,5,0,0)});AddRule(_usageBody);
         AddRow(_warningBody,Localization.Pick("原指定模型","Requested model"),_requested);AddRow(_warningBody,Localization.Pick("返回模型","Returned model"),_returned);_warningBody.Children.Add(new TextBlock{Text=Localization.Pick("标识不一致，请核查；不能据此证明服务端更换了模型。","IDs differ; this is not proof of a server-side substitution."),TextWrapping=TextWrapping.Wrap,FontSize=11,Margin=new Thickness(0,10,0,4)});body.Children.Add(_warningBody);
         _stamp.TextAlignment=TextAlignment.Left;_stamp.FontSize=10;_stamp.Foreground=new SolidColorBrush(Color.FromRgb(139,145,124));body.Children.Add(_stamp);
@@ -106,7 +106,7 @@ public sealed class ConversationToastWindow : Window
         _title.Text=usage.Title;_title.ToolTip=usage.Title;_amount.Text=usage.HasRecords ? NumberDisplay.Format(usage.Tokens) : "—";
         _model.Text=usage.Rows.Count==0 ? usage.Model : string.Join(" / ",usage.Rows.Select(row=>row.Model).Distinct());
         if(usage.SpeedMode is { } mode)_model.Text+=mode=="ultrafast" ? " · Ultrafast 模式" : " · Fast 模式";
-        _model.ToolTip=_model.Text;_effort.Text=string.Join(" / ",usage.Rows.Select(row=>row.Effort).Distinct());
+        _model.ToolTip=_model.Text;_effort.Text=string.Join(" / ",usage.Rows.Select(row=>row.Effort is "" or "unknown" ? Localization.Pick("未记录","Not recorded") : row.Effort).Distinct());
         _receiptDate.Text=_printedAt.ToOffset(BeijingUsage.Offset).ToString("yyyy.MM.dd / HH:mm",System.Globalization.CultureInfo.InvariantCulture);
         var detailed=usage.Rows.Where(r=>r.Usage.InputTokens+r.Usage.OutputTokens==r.Usage.TotalTokens).ToArray();
         var partial=!usage.HasOutputBreakdown;
@@ -125,7 +125,8 @@ public sealed class ConversationToastWindow : Window
         _fiveHour.Text=snapshot?.FiveHour is { } five && !snapshot.RefreshFailed && snapshot.GetFiveHourFreshness(_printedAt) is DataFreshness.Fresh or DataFreshness.Stale ? five.RemainingPercent+"%" : "—";
         ((FrameworkElement)_fiveHour.Parent).Visibility=QuotaDisplayPolicy.IsPro(snapshot) ? Visibility.Collapsed : Visibility.Visible;
         _reset.Text=fresh && snapshot!.Weekly is { } window ? ResetCountdown.Format(window.ResetsAt,_printedAt,Localization.IsChinese) : "—";
-        _value.Text=usage.Rows.Count>0 ? CostDisplay.FromRows(usage.Rows) : Localization.Pick("缺少计价明细","Pricing detail unavailable");_value.ToolTip=CostDisplay.Basis;
+        ((FrameworkElement)_value.Parent).Visibility=Settings.ReceiptShowCost ? Visibility.Visible : Visibility.Collapsed;
+        _value.Text=!Settings.ReceiptShowCost ? "" : usage.Rows.Count>0 ? CostDisplay.FromRows(usage.Rows) : Localization.Pick("缺少计价明细","Pricing detail unavailable");_value.ToolTip=CostDisplay.Basis;
         _stamp.Text="QuotaTempo\n"+(Settings.ReceiptSeconds==0 ? Localization.Pick("点击可关闭","Click to dismiss") : Localization.Pick($"{Settings.ReceiptSeconds} 秒后收起 · 点击可关闭",$"Closes in {Settings.ReceiptSeconds}s · click to dismiss"))+(partial ? Localization.Pick("\n细分记录不完整，≥ 为已记录下限","\nPartial breakdown; ≥ is a recorded minimum") : "");
         ShowReceipt(changed);
         if(System.Windows.Application.Current is App app && app.MainWindow is MainWindow monitor && monitor.ViewModel.LatestSnapshot is {} latest)

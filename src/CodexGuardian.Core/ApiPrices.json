@@ -1,5 +1,5 @@
 {
-  "asOf": "2026-12-12",
+  "asOf": "2026-12-20",
   "source": "https://developers.openai.com/api/docs/pricing",
   "models": {
     "gpt-6.3-astra": {
@@ -63,14 +63,14 @@
       "longOutput": 0.75
     },
     "gpt-5.6-sol": {
-      "input": 4.0,
-      "cached": 0.4,
-      "write": 5.0,
-      "output": 20.0,
-      "longInput": 8.0,
-      "longCached": 0.8,
-      "longWrite": 10.0,
-      "longOutput": 30.0
+      "input": 5.0,
+      "cached": 0.5,
+      "write": 6.25,
+      "output": 30.0,
+      "longInput": 10.0,
+      "longCached": 1.0,
+      "longWrite": 12.5,
+      "longOutput": 45.0
     },
     "gpt-5.6-terra": {
       "input": 2.0,
@@ -476,14 +476,14 @@
         "longOutput": 30.0
       },
       "gpt-5.6-sol": {
-        "input": 8.0,
-        "cached": 0.8,
-        "write": 10.0,
-        "output": 40.0,
-        "longInput": 16.0,
-        "longCached": 1.6,
-        "longWrite": 20.0,
-        "longOutput": 60.0
+        "input": 10.0,
+        "cached": 1.0,
+        "write": 12.5,
+        "output": 60.0,
+        "longInput": 20.0,
+        "longCached": 2.0,
+        "longWrite": 25.0,
+        "longOutput": 90.0
       },
       "gpt-5.6-terra": {
         "input": 4.0,

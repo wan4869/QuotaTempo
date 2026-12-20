@@ -45,3 +45,17 @@ window-state.json
 
 # Unused local reference image, outside the shipped UI
 src/CodexGuardian.App/Assets/quota-mark.png
+
+# Local pricing, receipts, exports and account data
+api-prices-v1.md
+api-prices-v1.md.tmp
+api-prices-last-check
+settings.json
+exchange-rates.json
+*.jsonl
+*.bundle
+*.pem
+*.pfx
+*.key
+.env.*
+!.env.example

@@ -29,6 +29,7 @@ public partial class SettingsWindow : Window, IDisposable
         _store = store;
         _trayPreferences=new TrayPreferencesControl(settings,(System.Windows.Application.Current.MainWindow as MainWindow)?.ViewModel.LatestSnapshot);
         TrayPreferencesHost.Children.Add(_trayPreferences.AppearanceContent);WidgetPreferencesHost.Children.Add(_trayPreferences.WidgetContent);ReceiptPreferencesHost.Children.Add(_trayPreferences.ReceiptContent);
+        PauseReceiptBatch.SetBinding(VisibilityProperty,new System.Windows.Data.Binding("Visibility"){Source=_trayPreferences.ReceiptOptions});
         PauseReceiptBatch.IsChecked=(System.Windows.Application.Current as App)?.ReceiptBatchMuted==true;
         StartWithWindows.IsChecked = settings.StartWithWindows;
         FollowCodex.IsChecked = settings.FollowCodex;
@@ -68,7 +69,7 @@ public partial class SettingsWindow : Window, IDisposable
         _isInitializing = false;
     }
 
-    public void RefreshRateStatus()=>RateStatus.Text=CostDisplay.RateStatus;
+    public void RefreshRateStatus()=>RateStatus.Text=CostDisplay.RateStatus+"  ·  "+ModelPriceSync.Status;
     public GuardianSettings? SavedSettings { get; private set; }
 
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

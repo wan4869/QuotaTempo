@@ -1,6 +1,6 @@
 # 隐私说明（CodexQuotaDesk 当前分支）
 
-本说明描述 V1.37.1 的本地读取、保存和联网行为。
+本说明描述 V1.38.0 的本地读取、保存和联网行为。
 
 ## 读取的数据
 
@@ -31,6 +31,7 @@ Rust 小窗通过只读 SQLite 索引定位近期任务，按增量读取日志�
 
 - Codex App Server 可联系 OpenAI，使用 Codex 自己的登录和网络设置。
 - 公共重置信号读取 `codex-reset.com` 等对应来源；手动查看原文可打开浏览器访问 X。信号不是官方保证。
+- 检查模型价格时只从 `https://developers.openai.com/api/docs/pricing.md` 读取公开的价目表，不附带账号、模型名、任务或用量。最近一次有效价目表和检查时间保存在本机 `api-prices-v1.md` 和 `api-prices-last-check`。
 - 定期或手动更新汇率时访问 `api.frankfurter.dev`。
 - 本软件的上述公共数据请求不附带本机日志、任务名称或账户映射；服务提供方仍可能看到常规网络连接信息。
 

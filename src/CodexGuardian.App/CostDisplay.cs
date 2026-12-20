@@ -35,9 +35,9 @@ public static class CostDisplay
         var symbol=selected switch {"USD"=>"$","CNY"=>"¥","EUR"=>"€","GBP"=>"£","JPY"=>"JP¥",_=>"HK$"};
         var number=amount.ToString(amount is >0 and <.01m ? "0.0000" : "N2",CultureInfo.InvariantCulture);
         var text=amount is >0 and <.0001m ? $"< {symbol}0.0001" : $"≈ {symbol}{number}";
-        return text;
+        return value.Complete ? text : text+Localization.Pick("（部分计价）"," (partial)");
     }
-    public static string Basis=>Localization.Pick($"API 参考价目录更新于 {ApiEquivalentCost.PriceDate}；汇率：{RateDate}。按每次请求区分普通输入、缓存读取/写入、输出及长上下文；Fast/Ultrafast 按已记录服务模式计价；模式未记录时按标准价参考，不含工具费、税费和 Batch 调整，不是订阅账单。",$"API reference price catalog updated {ApiEquivalentCost.PriceDate}; FX: {RateDate}. Per-request input, cache read/write, output and long context. Recorded Fast/Ultrafast tiers use their published rates; unknown tiers use Standard reference prices. Excludes tools, tax and Batch adjustments. Not a subscription bill.");
+    public static string Basis=>Localization.Pick($"按公开 API 单价估算，汇率日期 {RateDate}。{ModelPriceSync.Status}。输入含缓存，输出已含推理。写入按 30 分钟档估算。缺少价格或明细的记录不计入金额，未记录速度档时按标准价。不含工具费和税费，实际费用请看账单。",$"Estimated API value, FX {RateDate}. Unknown rates or incomplete usage are excluded. Not a bill.");
     private static ExchangeRates Load()
     {
         var path=GuardianDataPaths.GetFilePath("exchange-rates.json");

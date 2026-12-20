@@ -266,7 +266,7 @@ public sealed class TrayPanelWindow : Window
         if(snapshot is not null && _historyView is not null && (force || now-_historyReadAt>=TimeSpan.FromMinutes(1)))
         {_historyReadAt=now;_= _historyView.SetSnapshotAsync(snapshot);}
         var report=_monitor.ViewModel.TokenUsage;var date=BeijingUsage.Date(now);
-        if(_todayTokens is not null && (_tokenReport!=report || _tokenDate!=date))
+        if(_todayTokens is not null && (force || _tokenReport!=report || _tokenDate!=date))
         {_tokenReport=report;_tokenDate=date;UpdateTodayUsage(report,now);}
         if(snapshot is null) return;
         foreach(var target in QuotaDisplayPolicy.Targets(snapshot))

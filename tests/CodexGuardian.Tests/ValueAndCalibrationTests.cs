@@ -15,7 +15,7 @@ public sealed class ValueAndCalibrationTests
     [Fact] public void LongContextRatesApplyToTheWholeRequest()
     {
         Assert.Equal(5.05m,ApiEquivalentCost.Calculate([Row("gpt-6-astra",300000,100000,20000,10000,0)]).Usd);
-        Assert.Equal(.66m,ApiEquivalentCost.Calculate([Row("GPT-5.6-SOL-2026-08-21",200000,100000,20000,10000,0)]).Usd);
+        Assert.Equal(.875m,ApiEquivalentCost.Calculate([Row("GPT-5.6-SOL-2026-08-21",200000,100000,20000,10000,0)]).Usd);
     }
     [Theory]
     [InlineData("standard", 200000, "0.16")]

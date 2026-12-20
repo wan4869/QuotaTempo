@@ -678,8 +678,7 @@ public partial class DashboardWindow : Window, IDisposable
         if (active.Length > 0 && _summaryModel == "gpt-6.3-astra")
             TodayModelQuota.ToolTip += Localization.Pick("\n按 Plus / Pro 标准模式用量约为 6.2 Astra 的 3 倍估算，Fast 权重为标准的 2 倍。购买积分独立计算。", "\nPlus/Pro estimate: about 3× the standard usage of 6.2 Astra. Fast counts twice. Purchased credits are separate.");
         var value = ApiEquivalentCost.Calculate(calls);
-        TodayApiValue.Text = Localization.Text("DeskApiLabel") + " " + CostDisplay.Format(value) +
-            (value.Complete || value.PricedTokens == 0 ? "" : Localization.Pick("（部分）", " (partial)"));
+        TodayApiValue.Text = Localization.Text("DeskApiLabel") + " " + CostDisplay.Format(value);
         TodayApiValue.ToolTip = Localization.Pick("本机今日全部模型的 API 参考价值。", "API equivalent of all local models today. ") + CostDisplay.Basis;
     }
 
@@ -1248,6 +1247,13 @@ public partial class DashboardWindow : Window, IDisposable
         System.Windows.MessageBox.Show(this, Localization.Text("ExportCsvComplete"), Localization.Text("ExportCompleteTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
+    internal void RefreshPricing()
+    {
+        if(_disposed || _suspended || _rawTokenUsage is null || SettingsTab.IsSelected)return;
+        _=CumulativeValue.RefreshAsync(_rawTokenUsage,_tokenUsageVisibility.ReadCutoff());
+        if(_selectedDetailTask is not null)
+            SelectedTaskCost.Text=Localization.Text("DeskApiLabel")+" "+CostDisplay.FromRows(_selectedDetailTask.Rows??[]);
+    }
     public void ApplyLanguage()
     {
         ForecastExplorerView.ApplyLanguage();

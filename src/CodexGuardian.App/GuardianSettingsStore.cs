@@ -34,6 +34,7 @@ public sealed record GuardianSettings(
     public bool QuickPanelPinned {get;init;}
     public bool ReceiptEnabled {get;init;}=true;
     public int ReceiptSeconds {get;init;}=8;
+    public bool ReceiptShowCost {get;init;}=true;
     public bool ReceiptSound {get;init;}
     public bool ReceiptHideWithWidget {get;init;}=true;
     public GuardianSettings Normalize() => this with

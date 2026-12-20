@@ -4,7 +4,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <Deterministic>true</Deterministic>
-    <VersionPrefix>1.37.1</VersionPrefix>
+    <VersionPrefix>1.38.0</VersionPrefix>
     <Authors>Codex Guardian and Codex Quota Desk contributors</Authors>
     <Product>QuotaTempo</Product>
   </PropertyGroup>
