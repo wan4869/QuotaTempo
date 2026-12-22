@@ -8,8 +8,8 @@ namespace CodexGuardian.App;
 public static class CostDisplay
 {
     private static readonly HttpClient Client=new(){Timeout=TimeSpan.FromSeconds(12)};
-    private static ExchangeRates _rates=Load();
     private static DateOnly _lastRefreshAttempt;
+    private static ExchangeRates _rates=Load();
     private static bool _refreshFailed;
     public static string Projected(long? tokens,IEnumerable<TokenUsageRow> reference)
     {
@@ -41,7 +41,14 @@ public static class CostDisplay
     private static ExchangeRates Load()
     {
         var path=GuardianDataPaths.GetFilePath("exchange-rates.json");
-        try{if(System.IO.File.Exists(path))return JsonSerializer.Deserialize<ExchangeRates>(System.IO.File.ReadAllText(path))!;}
+        try
+        {
+            if(System.IO.File.Exists(path) && JsonSerializer.Deserialize<ExchangeRates>(System.IO.File.ReadAllText(path)) is {Rates:not null} cached)
+            {
+                _lastRefreshAttempt=BeijingUsage.Date(System.IO.File.GetLastWriteTimeUtc(path));
+                return cached;
+            }
+        }
         catch(Exception e) when(e is System.IO.IOException or JsonException or UnauthorizedAccessException) { }
         return new("2026-09-11",new(){{"CNY",6.7082m},{"EUR",.86266m},{"GBP",.7403m},{"JPY",154.04m},{"HKD",7.842m},{"USD",1}});
     }

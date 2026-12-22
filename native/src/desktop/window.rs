@@ -483,6 +483,14 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
                     s.pressed = id;
                     s.slide = None;
                     SetCapture(h);
+                    // Start the UI runtime on a deliberate press. Only the
+                    // matching release may actually open the panel.
+                    if id == 3 {
+                        Canvas::show(h, s, null_mut());
+                        if GetCapture() == h && s.host.is_none() {
+                            s.open("prepare")
+                        }
+                    }
                     if id == 0 || id >= 10 {
                         s.drag = Some((cursor(), bounds(h)))
                     }
@@ -527,7 +535,9 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
                 if s.drag.take().is_some() {
                     s.position(h, false)
                 }
-                s.pressed = 0;
+                if std::mem::take(&mut s.pressed) == 3 {
+                    Canvas::show(h, s, null_mut());
+                }
             }
             WM_LBUTTONUP => {
                 let pressed = s.pressed;
@@ -549,6 +559,9 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
                         3 => s.expand(h),
                         _ => {}
                     }
+                }
+                if pressed == 3 {
+                    Canvas::show(h, s, null_mut());
                 }
             }
             WM_MOUSEWHEEL => {

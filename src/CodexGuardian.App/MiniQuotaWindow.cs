@@ -82,7 +82,7 @@ public sealed class MiniQuotaWindow : Window
     private Border? _weeklyTile;
     private Border? _fiveHourTile;
 
-    public MiniQuotaWindow(App app,MainWindow monitor)
+    public MiniQuotaWindow(App app,MainWindow monitor,bool anchorOnly=false)
     {
         _app=app;_monitor=monitor;Title=Localization.Pick("QuotaTempo · 悬浮窗","QuotaTempo · Widget");Width=336;Height=60;
         WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;AllowsTransparency=true;
@@ -90,6 +90,15 @@ public sealed class MiniQuotaWindow : Window
         FontFamily=new FontFamily("Segoe UI, Microsoft YaHei UI");UseLayoutRounding=true;SnapsToDevicePixels=true;
         var saved=_positionStore.Load();Corner=saved?.Corner??DockCorner.TopRight;_monitorName=saved?.Monitor;
         Dock=saved?.Edge is { } edge ? new(edge,Math.Clamp(saved.EdgeOffset,0,1)) : new(WindowDocking.Right(Corner)?DockEdge.Right:DockEdge.Left,WindowDocking.Bottom(Corner)?1:0);
+        Closed+=(_,_)=>{StopSnap();_toast?.Close();};
+        LocationChanged+=(_,_)=>{if(!_trackingDrag && !IsSnapping && _toast?.IsVisible==true)_toast.Position();};
+        if(anchorOnly)
+        {
+            // The resident draws the widget. No second visual tree or context menu is needed.
+            _expand=new();_refresh=new();_hide=new();_taskScroll=new();
+            _surface=new();_taskModule=new();_quotaModule=new();_statusBadge=new();
+            return;
+        }
         var header=new Grid();header.ColumnDefinitions.Add(new());header.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
         _expand=new Button{Cursor=Cursors.Hand};_refresh=new Button{Cursor=Cursors.Hand};_hide=new Button{Cursor=Cursors.Hand};
         foreach(var action in new[]{_refresh,_hide,_expand}){AutoPausePanel.StyleButton(action);action.Width=30;action.Height=32;action.Padding=new Thickness(4);action.Margin=new Thickness(0,0,4,0);}
@@ -128,9 +137,7 @@ public sealed class MiniQuotaWindow : Window
             if((e.GetPosition(this)-start).Length<2)return;
             _taskDragStart=null;BeginWindowDrag();
         };
-        Closed+=(_,_)=>{StopSnap();_toast?.Close();};
         IsVisibleChanged+=(_,_)=>{if(!IsVisible){_hasVisibleBaseline=false;LiveWindowFeedback.ClearDrop(_drop);LiveWindowFeedback.ClearDrop(_fiveDrop);if(_app.IsMainWindowHiddenByUser)HideReceiptWithWidget();}};
-        LocationChanged+=(_,_)=>{if(!_trackingDrag && !IsSnapping && _toast?.IsVisible==true)_toast.Position();};
         UpdateExpandIcon();
         _refresh.Content=PreviewActionGlyph("M20 7v5h-5M4 17v-5h5M19 10a7 7 0 0 0-12-5L4 8m1 6a7 7 0 0 0 12 5l3-3",_refresh);
         _hide.Content=PreviewActionGlyph("M5 12h14",_hide);
@@ -148,7 +155,6 @@ public sealed class MiniQuotaWindow : Window
             if(_positionStore.Load() is { Edge: { } edge } state)
                 Dock=new(edge,Math.Clamp(state.EdgeOffset,0,1));
         }
-        RefreshAppearance();
     }
 
     public void ShowDocked(bool forTransition=false)

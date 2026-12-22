@@ -17,12 +17,13 @@ public static class Localization
         var resources = System.Windows.Application.Current.Resources.MergedDictionaries;
         var existing = resources.FirstOrDefault(dictionary =>
             dictionary.Source?.OriginalString.Contains(ResourcePrefix, StringComparison.OrdinalIgnoreCase) == true);
-        var replacement = new ResourceDictionary
+        var source=$"{ResourcePrefix}{LanguageCode}.xaml";
+        if(existing?.Source.OriginalString.EndsWith(source,StringComparison.OrdinalIgnoreCase)!=true)
         {
-            Source = new Uri($"{ResourcePrefix}{LanguageCode}.xaml", UriKind.Relative),
-        };
-        if (existing is null) resources.Insert(0, replacement);
-        else resources[resources.IndexOf(existing)] = replacement;
+            var replacement=new ResourceDictionary {Source=new Uri(source,UriKind.Relative)};
+            if(existing is null)resources.Insert(0,replacement);
+            else resources[resources.IndexOf(existing)]=replacement;
+        }
 
         var culture = CultureInfo.GetCultureInfo(LanguageCode);
         CultureInfo.CurrentCulture = culture;

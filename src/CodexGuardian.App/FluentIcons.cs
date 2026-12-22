@@ -31,16 +31,12 @@ public static class FluentIcons
         var path=new System.Windows.Shapes.Path{Data=Shapes[icon]};path.SetResourceReference(Shape.FillProperty,"AccentInk");
         var canvas=new Canvas{Width=20,Height=20,IsHitTestVisible=false};canvas.Children.Add(path);return canvas;
     }
-    public static Style ActionFocusStyle => (Style)System.Windows.Markup.XamlReader.Parse("""
-<Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Control"><Setter Property="Template"><Setter.Value><ControlTemplate><Border BorderThickness="1" BorderBrush="{DynamicResource AccentInk}" CornerRadius="6"/></ControlTemplate></Setter.Value></Setter></Style>
-""");
+    public static Style ActionFocusStyle => (Style)System.Windows.Application.Current.FindResource("ActionFocus");
     public static void StyleCompactAction(Button button)
     {
         button.Width=28;button.Height=28;button.MinWidth=28;button.MinHeight=28;button.Padding=new Thickness(0);button.BorderThickness=new Thickness(1);button.BorderBrush=Brushes.Transparent;button.FocusVisualStyle=ActionFocusStyle;
         button.HorizontalContentAlignment=System.Windows.HorizontalAlignment.Center;button.VerticalContentAlignment=VerticalAlignment.Center;
-        button.Template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
-<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Button"><Border x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Background" Value="{DynamicResource TabSelected}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Opacity" Value=".65"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".4"/></Trigger></ControlTemplate.Triggers></ControlTemplate>
-""");
+        button.Template=(ControlTemplate)System.Windows.Application.Current.FindResource("CompactAction");
     }
     public static void Set(Button button,string icon,string label)
     {

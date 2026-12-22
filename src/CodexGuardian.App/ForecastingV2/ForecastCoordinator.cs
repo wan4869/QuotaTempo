@@ -153,7 +153,7 @@ public sealed class ForecastCoordinator : IDisposable
             if (!string.IsNullOrWhiteSpace(resolution.Note))
                 output = output with { Notes = output.Notes.Append(resolution.Note!).Distinct().ToArray() };
             var publication = new ForecastPublication(input.Scope, computation.Revision, output,
-                ForecastPresenter.Present(output, prepared.RecordedTodayTokens), stored);
+                ForecastPresenter.Present(output, prepared.RecordedTodayTokens, resolution.Blocked), stored);
             return await PublishAsync(ticket, publication, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)

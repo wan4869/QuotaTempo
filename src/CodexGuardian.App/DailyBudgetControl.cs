@@ -36,7 +36,8 @@ public sealed class DailyBudgetControl : StackPanel
         _remaining.Foreground=excess ? Brushes.Firebrick : (System.Windows.Media.Brush)FindResource("GlassInk");
         _state.Text=excess ? Localization.Pick("超出初始建议（估算）","Above initial suggestion (estimate)") : Localization.Pick("今日建议剩余 Token","Suggested Token remaining today");
         var amount=excess ? budget?.TokensBeyondFrozenAnchor : budget?.RecommendedAdditionalTokens;
-        _remaining.Text=amount is long tokens ? NumberDisplay.Compact(tokens) : "—";
+        _remaining.Text=amount is long tokens ? NumberDisplay.Compact(tokens)
+            : state?.Panel.BudgetBlocked==true ? Localization.Pick("基准待核对","Check baseline") : "—";
         var note=(stale ? Localization.Pick("旧额度数据 · ","Old quota data · ") : "")+(state?.Panel.Balance??Localization.Pick("等待官方周额度","Waiting for official weekly quota"));
         ToolTip=state is null ? note : note+"\n"+state.Panel.AdditionalBudget+"\n"+state.Panel.Basis+"\n"+state.Panel.InitialBudgetExcess+"\n"+string.Join("\n",state.Output.Notes);
     }

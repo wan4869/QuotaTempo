@@ -138,7 +138,18 @@ public partial class UsageHistoryControl : System.Windows.Controls.UserControl
         Grid.SetColumnSpan((FrameworkElement)DayModels.Parent,3);
         Render();
     }
-    public void Relocalize(){UpdatePickerLabels();Render();}
+    public void Relocalize()
+    {
+        UpdatePickerLabels();
+        if(_recentReport is not null || _official is not null)Render();
+        else
+        {
+            DailyDetailsButton.IsEnabled=false;
+            CacheDetail.Visibility=Visibility.Collapsed;
+            EmptyText.Text=Localization.Pick("正在读取用量记录…","Loading usage records…");
+            EmptyText.Visibility=Visibility.Visible;
+        }
+    }
     private void UpdatePickerLabels()
     {
         RangePicker.Relocalize();

@@ -100,8 +100,8 @@ public partial class App : System.Windows.Application, IDisposable
         _returnToWidget=e.Args.Contains("--ui-host") && mode is not null;
         var dashboard=mode is "dashboard" or "settings" || e.Args.Contains("--dashboard",StringComparer.OrdinalIgnoreCase);
         if(dashboard && mode!="settings")_initialRead=new();
+        var prices=Task.Run(ModelPriceSync.Load);
         Settings = SettingsStore.Load();
-        ModelPriceSync.Load();
         var commands=_returnToWidget ? new System.IO.StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8) : null;
         if(commands?.ReadLine() is {} line)
         {
@@ -115,29 +115,36 @@ public partial class App : System.Windows.Application, IDisposable
         if(!_returnToWidget && Settings.FollowCodex)FollowCodexRegistration.TryApply(true);
 
         MainWindow = new MainWindow();
+        var quick=_returnToWidget && mode is "quick" or "prepare";
         if(initialQuota is not null)((MainWindow)MainWindow).ViewModel.RestoreDisplay(initialQuota,
-            mode=="quick" && Environment.GetEnvironmentVariable("QT_FRESH")=="1");
-        _miniWindow=new MiniQuotaWindow(this,(MainWindow)MainWindow);
+            quick && Environment.GetEnvironmentVariable("QT_FRESH")=="1");
+        if(quick)((MainWindow)MainWindow).ViewModel.PreloadUsage(Settings.HighResponseTokenThreshold);
+        _miniWindow=new MiniQuotaWindow(this,(MainWindow)MainWindow,_returnToWidget);
         _openingFromWidget=_returnToWidget && mode=="quick";
         // A panel host uses the mini window only for receipt ownership and
         // monitor geometry. Rust keeps the same visible widget and hit targets.
         if(_returnToWidget)
         {
             _residentCenter=Environment.GetEnvironmentVariable("QT_ANCHOR");
-            _miniWindow.PrepareAnchor(_residentCenter);
+            if(!quick)_miniWindow.PrepareAnchor(_residentCenter);
         }
         else _miniWindow.ShowDocked();
         if(_returnToWidget && Environment.GetEnvironmentVariable("QT_MUTED")=="1")SetReceiptBatchMuted(true);
         if(_returnToWidget && Environment.GetEnvironmentVariable("QT_HIDDEN")=="1")HideMainWindow();
-        if(mode=="quick")Dispatcher.BeginInvoke(ExpandQuickPanel);
-        else if(mode=="settings")Dispatcher.BeginInvoke(()=>ShowSettings());
+        if(mode=="settings")Dispatcher.BeginInvoke(()=>ShowSettings());
         else if(dashboard)Dispatcher.BeginInvoke(ShowDashboard);
 
+        prices.GetAwaiter().GetResult();
         if(commands is not null)
         {
             _residentOutput=new System.IO.StreamWriter(Console.OpenStandardOutput(),new System.Text.UTF8Encoding(false)){AutoFlush=true};
-            PublishResidentState();
             _=Task.Run(()=>ReadResidentCommandsAsync(commands));
+            if(mode=="quick")ExpandQuickPanel();
+            else
+            {
+                if(mode=="prepare")_trayPanel=new TrayPanelWindow(this,(MainWindow)MainWindow);
+                PublishResidentState();
+            }
         }
         else
         {
@@ -168,10 +175,13 @@ public partial class App : System.Windows.Application, IDisposable
             if(!IsShuttingDown){UpdateTray();if(TaskShutdown.Enabled)await TaskShutdown.CheckAsync(((MainWindow)MainWindow).ViewModel.Conversations.Select(c=>c.Session).ToArray(),DateTimeOffset.UtcNow);}
             if(_returnToWidget && !IsShuttingDown)TryReturnToWidget();
         };_trayTimer.Start();
-        _=RefreshRatesOnScheduleAsync();
-        _=RefreshPricesAsync();
-        Dispatcher.BeginInvoke(async ()=>
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,async ()=>
         {
+            if(quick && initialQuota is not null && _trayPanel?.IsVisible==true &&
+                Settings.EnablePersonalizedAnalysis && !(Settings.HiddenTraySections??[]).Contains("budget"))
+                DailyBudget.PreloadHistory();
+            _=RefreshRatesOnScheduleAsync();
+            _=RefreshPricesAsync();
             await ((MainWindow)MainWindow).StartMonitoringAsync();
             _monitorReady=true;
         });
@@ -465,7 +475,7 @@ public partial class App : System.Windows.Application, IDisposable
             var showPanel=_trayPanel?.IsVisible==true;var showMini=mini.IsVisible;
             var left=mini.Left;var top=mini.Top;
             _trayPanel?.Dismiss();_trayPanel?.Close();_trayPanel=null;
-            mini.Close();_miniWindow=new MiniQuotaWindow(this,monitor);
+            mini.Close();_miniWindow=new MiniQuotaWindow(this,monitor,_returnToWidget);
             if(IsMainWindowHiddenByUser)_hiddenHandle?.RefreshAppearance(_miniWindow);
             if(_returnToWidget)_miniWindow.PrepareAnchor(_residentCenter);
             else if(showMini || showPanel){_miniWindow.ShowDocked();_miniWindow.Left=left;_miniWindow.Top=top;}
@@ -478,7 +488,7 @@ public partial class App : System.Windows.Application, IDisposable
         _dashboardWindow?.ApplyLanguage();RefreshTrayLocalization();UpdateTray();
         if(_settingsWindow is {IsVisible:true} settings)settings.Activate();
     }
-    public void RefreshEquivalentValues(){_dashboardWindow?.ApplyLanguage();_trayPanel?.RefreshView(force:true);_settingsWindow?.RefreshRateStatus();}
+    public void RefreshEquivalentValues(){_dashboardWindow?.ApplyLanguage();if(_trayPanel?.IsVisible==true)_trayPanel.RefreshView(force:true);_settingsWindow?.RefreshRateStatus();}
     private async Task RefreshPricesAsync()
     {
         var revision=ApiEquivalentCost.Revision;
@@ -496,8 +506,10 @@ public partial class App : System.Windows.Application, IDisposable
     }
     private async Task RefreshRatesOnScheduleAsync()
     {
-        await CostDisplay.RefreshDailyAsync();
-        if(!IsShuttingDown)RefreshEquivalentValues();
+        var changed=await CostDisplay.RefreshDailyAsync();
+        if(IsShuttingDown)return;
+        if(changed)RefreshEquivalentValues();
+        else _settingsWindow?.RefreshRateStatus();
     }
     public async Task SaveUsagePlansAsync(IReadOnlyList<CodexGuardian.Core.PlannedCodexUse> plans)
     {
@@ -522,6 +534,7 @@ public partial class App : System.Windows.Application, IDisposable
         PublishResidentState();
         if (_dashboardWindow is null)
         {
+            if(initialSettings is null)_initialRead??=new DashboardWindow.InitialRead(refreshQuota:false);
             _dashboardWindow = new DashboardWindow(_initialRead);
             _initialRead=null;
             _dashboardWindow.Closed += (_, _) => _dashboardWindow = null;

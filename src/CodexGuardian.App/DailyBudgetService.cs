@@ -21,6 +21,28 @@ public sealed record DailyBudgetState(ForecastPublication Publication,long Local
 public sealed class DailyBudgetService(string? anchorPath=null) : IDisposable
 {
     private readonly CodexTokenUsageReader _reader=new();
+    private Task<TokenUsageReport>? _preloaded;
+    private DateTimeOffset _preloadedSince;
+
+    internal void PreloadHistory()
+    {
+        if(_pending is not null)return;
+        var since=BeijingClock.Midnight(DateTimeOffset.UtcNow).AddDays(-28);
+        var cutoff=new TokenUsageVisibilityStore().ReadCutoff();
+        _preloadedSince=cutoff>since ? cutoff : since;
+        _preloaded=Task.Run(()=>_reader.ReadAsync(_preloadedSince));
+        MarkHistoryUsed();
+    }
+
+    private Task<TokenUsageReport> ReadBudgetHistory(DateTimeOffset since,CancellationToken token)
+    {
+        var pending=_preloaded;
+        _preloaded=null;
+        return pending is not null && since==_preloadedSince
+            ? pending.WaitAsync(token)
+            : Task.Run(()=>_reader.ReadAsync(since,token),token);
+    }
+
     private System.Windows.Threading.DispatcherTimer? _releaseTimer;
     private ForecastCoordinator? _coordinator;
     private ScopeKey? _scope;
@@ -56,6 +78,7 @@ public sealed class DailyBudgetService(string? anchorPath=null) : IDisposable
         if(_pending is {IsCompleted:false} || _receiptPending is {IsCompleted:false})return;
         _releaseTimer?.Stop();
         var hadHistory=_reader.QuotaSnapshots.Count>0 || _receiptPending is not null;
+        _preloaded=null;
         _receiptSnapshot=null;
         _receiptReport=null;
         _receiptPending=null;
@@ -144,7 +167,7 @@ public sealed class DailyBudgetService(string? anchorPath=null) : IDisposable
             var since=BeijingClock.Midnight(now).AddDays(-28);if(cutoff>since)since=cutoff;
             // The compact panel supplies only its live report. Load the same
             // retained activity and session quota observations used by the dashboard.
-            var retained=history is null ? await _reader.ReadAsync(since,ticket.CancellationToken) : null;
+            var retained=history is null ? await ReadBudgetHistory(since,ticket.CancellationToken) : null;
             report??=retained??await _reader.ReadAsync(since,ticket.CancellationToken);
             selection??=_reader.LatestModelSelection;
             using var store=new JsonlQuotaHistoryStore();
@@ -161,8 +184,8 @@ public sealed class DailyBudgetService(string? anchorPath=null) : IDisposable
                 selection?.Model==selectedModel ? selection.ServiceTier??"unknown" : "unknown");
             // The existing ledger has no request-account proof or all-device coverage. Do not
             // label those local rows as this account, manufacture starts, or treat gaps as idle.
-            var adapted=LegacyInputAdapter.Create(snapshot,new TokenUsageReport([]),entries,now,selected,[],[],
-                revision:revision.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var adapted=await Task.Run(()=>LegacyInputAdapter.Create(snapshot,new TokenUsageReport([]),entries,now,selected,[],[],
+                revision:revision.ToString(System.Globalization.CultureInfo.InvariantCulture)),ticket.CancellationToken);
             if(adapted.Input is not {} input)return null;
             var localEstimates=CodexAccountScope.HasSingleAccount;
             var localModels=localEstimates
@@ -195,7 +218,7 @@ public sealed class DailyBudgetService(string? anchorPath=null) : IDisposable
                 "本机近期活动和模型用于比较历史时段；额度仍以同账号官方余额为准。今日建议按当前模型和服务模式换算 Token。",
                 "Recent local activity and models inform the historical comparison. The forecast starts from official same-account balances. The daily suggestion is converted to Token for the current model and service.")).Distinct().ToArray();
             output=output with {Notes=notes};
-            publication=publication with {Output=output,Panel=ForecastPresenter.Present(output,recorded)};
+            publication=publication with {Output=output,Panel=ForecastPresenter.Present(output,recorded,publication.Panel.BudgetBlocked)};
             var state=new DailyBudgetState(publication,recorded);
             if(_scope==ticket.Scope && _revision==revision)Latest=state;
             return state;

@@ -99,6 +99,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public Advice? LatestAdvice { get; private set; }
     public IReadOnlyList<Advice> LatestAdvices { get; private set; } = [];
     public BurnRatePrediction LatestPrediction => _latestPrediction;
+    internal bool HasTokenUsage {get;private set;}
     internal bool HasLiveUsage=>_conversationReport is not null;
     public TokenUsageReport TokenUsage { get; private set; } = new([]);
     public string? CurrentModel {get;private set;}
@@ -184,14 +185,22 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _lastFileActivity=now;return first;
     }
     public TimeSpan LiveReadDelay=>_lastTokenRefreshAt.AddMilliseconds(700)-DateTimeOffset.UtcNow;
+    // Start local I/O while WPF creates the panel. The first monitor refresh
+    // joins this read rather than competing for the same session-reader lock.
+    internal void PreloadUsage(long threshold)
+    {
+        _lastTokenRefreshAt=DateTimeOffset.UtcNow;
+        _tokenRead=ReadTokenUsageAsync(threshold,CancellationToken.None);
+    }
+
     public Task RefreshLiveUsageAsync(long highResponseTokenThreshold)=>UpdateTokenUsageAsync(highResponseTokenThreshold,CancellationToken.None,immediate:true);
 
     private async Task UpdateTokenUsageAsync(long highResponseTokenThreshold,CancellationToken cancellationToken,bool immediate=false)
     {
         if(!_tokenRead.IsCompleted)
         {
-            if(!immediate)return;
             await _tokenRead;
+            if(!immediate)return;
             // A watcher event may arrive after the in-flight scan passed this
             // file. Coalesce those notifications into a single follow-up read.
             if(_lastFileActivity<=_lastTokenRefreshAt || !_tokenRead.IsCompleted)return;
@@ -210,6 +219,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         var threadsTask=Task.Run(()=>_threadTitles.ReadThreadsAsync(cancellationToken),cancellationToken);
         TokenUsage = await Task.Run(()=>_tokenUsageReader.ReadAsync(since, cancellationToken),cancellationToken);
         CurrentModel=_tokenUsageReader.LatestModelSelection?.Model??(TokenUsage.Rows.Count>0 ? TokenUsage.Rows[0].Model : _tokenUsageReader.LatestRecordedModel);
+        if(!HasTokenUsage)
+        {
+            HasTokenUsage=true;
+            if(!threadsTask.IsCompleted && System.Windows.Application.Current is App {IsShuttingDown:false} app)
+                app.UpdateTray();
+        }
         var threads = await threadsTask;
         now=DateTimeOffset.UtcNow;
         ApplyWorkingSessions(_tokenUsageReader.RunningSessions,threads,now);

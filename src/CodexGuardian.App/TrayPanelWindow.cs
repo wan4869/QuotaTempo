@@ -77,45 +77,7 @@ public sealed class TrayPanelWindow : Window
         _app=app;_monitor=monitor;Title=Localization.Pick("QuotaTempo · 速览","QuotaTempo · Quick view");Width=380;SizeToContent=SizeToContent.Height;
         WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;AllowsTransparency=true;Background=Brushes.Transparent;
         ShowInTaskbar=false;IsPanelLocked=app.Settings.QuickPanelPinned;Topmost=IsPanelLocked;UseLayoutRounding=true;SnapsToDevicePixels=true;FontFamily=new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI");FontSize=13;
-        Resources=(ResourceDictionary)System.Windows.Markup.XamlReader.Parse("""
-<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-<SolidColorBrush x:Key="SettingsRaised" Color="#FFF0F4F8"/><SolidColorBrush x:Key="SettingsHairline" Color="#FFCDD8E5"/><SolidColorBrush x:Key="SettingsMuted" Color="#FF5B6C80"/>        <Style TargetType="ComboBox">
-            <Setter Property="Background" Value="{StaticResource SettingsRaised}" />
-            <Setter Property="Foreground" Value="#FF142033" />
-            <Setter Property="BorderBrush" Value="{StaticResource SettingsHairline}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="8,5" />
-            <Setter Property="MinHeight" Value="32" />
-            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
-                <Grid>
-                    <ToggleButton x:Name="DropDownToggle" Focusable="False" Foreground="{TemplateBinding Foreground}" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" ClickMode="Press">
-                        <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
-                            <Border Background="{StaticResource SettingsRaised}" BorderBrush="{StaticResource SettingsHairline}" BorderThickness="1" CornerRadius="7" Padding="9,5">
-                                <Grid><ContentPresenter Content="{Binding SelectionBoxItem, RelativeSource={RelativeSource AncestorType=ComboBox}}" TextElement.Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center" /><Path Data="M 0 0 L 4 4 L 8 0" Stroke="{StaticResource SettingsMuted}" StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,1,0" /></Grid>
-                            </Border>
-                        </ControlTemplate></ToggleButton.Template>
-                    </ToggleButton>
-                    <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
-                        <Border Background="{StaticResource SettingsRaised}" BorderBrush="{StaticResource SettingsHairline}" BorderThickness="1" CornerRadius="8" Margin="0,4,0,0" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ComboBox}}" Padding="4">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel IsItemsHost="True" /></ScrollViewer>
-                        </Border>
-                    </Popup>
-                </Grid>
-                <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger></ControlTemplate.Triggers>
-            </ControlTemplate></Setter.Value></Setter>
-        </Style>
-        <Style TargetType="ComboBoxItem">
-            <Setter Property="Background" Value="{StaticResource SettingsRaised}" />
-            <Setter Property="Foreground" Value="#FF142033" />
-            <Setter Property="Padding" Value="8,5" />
-            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem"><Border x:Name="ItemSurface" Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}"><ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}" /></Border><ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemSurface" Property="Background" Value="#FFE5EEF5" /><Setter Property="Foreground" Value="#FF142033" /></Trigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemSurface" Property="Background" Value="#FFD5E8EF" /><Setter Property="Foreground" Value="#FF0F5E78" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
-        </Style>
-
- <Style TargetType="Button"><Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="b" CornerRadius="7" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}" BorderThickness="1" BorderBrush="Transparent"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#187D939D"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="b" Property="Background" Value="#357D939D"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
- <Style TargetType="ProgressBar"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ProgressBar"><Grid><Border Background="{TemplateBinding Background}" CornerRadius="3"/><Grid x:Name="PART_Track"><Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}" CornerRadius="3"/></Grid></Grid></ControlTemplate></Setter.Value></Setter></Style>
- 
-</ResourceDictionary>
-""");
+        Resources=new ResourceDictionary { Source=new Uri("/CodexQuotaDesk;component/Resources/QuickPanel.xaml",UriKind.Relative) };
         GlassAppearance.Refresh(this);
         _surface=new Border {CornerRadius=new CornerRadius(26),BorderThickness=new Thickness(1),Padding=new Thickness(16,0,16,12)};
         var content=new StackPanel();var header=new DockPanel {LastChildFill=true};
@@ -257,7 +219,7 @@ public sealed class TrayPanelWindow : Window
             _layoutKey=key;_renderedSettings=settings;
             SetAppearance();BuildSections(snapshot);
         }
-        if(snapshot is not null && _budgetView is not null && (force || _budgetReport!=_monitor.ViewModel.TokenUsage || _budgetModel!=_monitor.ViewModel.CurrentModel || _budgetSelection!=_monitor.ViewModel.CurrentSelection || now-_budgetReadAt>=TimeSpan.FromSeconds(30)))
+        if(snapshot is not null && _monitor.ViewModel.HasLiveUsage && _budgetView is not null && (force || _budgetReport!=_monitor.ViewModel.TokenUsage || _budgetModel!=_monitor.ViewModel.CurrentModel || _budgetSelection!=_monitor.ViewModel.CurrentSelection || now-_budgetReadAt>=TimeSpan.FromSeconds(30)))
         {_budgetReadAt=now;_budgetReport=_monitor.ViewModel.TokenUsage;_budgetModel=_monitor.ViewModel.CurrentModel;_budgetSelection=_monitor.ViewModel.CurrentSelection;_= _budgetView.RefreshAsync(snapshot,_app.DailyBudget,settings.EnablePersonalizedAnalysis,_budgetReport,_budgetModel,_budgetSelection);}
         UpdateTaskSummary(preview?.Tasks??_monitor.ViewModel.ActiveConversations.Take(3).Select(t=>
             new App.TaskPreview(t.Key,t.Title,t.Session.StartedAt.ToUnixTimeMilliseconds(),t.Tokens,t.CacheHitPercent,t.OutputRate(now))).ToArray(),now);
@@ -271,7 +233,7 @@ public sealed class TrayPanelWindow : Window
         {_historyReadAt=now;_= _historyView.SetSnapshotAsync(snapshot);}
         var report=_monitor.ViewModel.TokenUsage;var date=BeijingUsage.Date(now);
         if(_todayTokens is not null && (force || _tokenReport!=report || _tokenDate!=date))
-        {_tokenReport=_monitor.ViewModel.HasLiveUsage ? report : null;_tokenDate=date;UpdateTodayUsage(report,now);}
+        {_tokenReport=_monitor.ViewModel.HasTokenUsage ? report : null;_tokenDate=date;UpdateTodayUsage(report,now);}
         if(snapshot is null) return;
         foreach(var target in QuotaDisplayPolicy.Targets(snapshot))
         {
@@ -395,7 +357,7 @@ public sealed class TrayPanelWindow : Window
     private void UpdateTodayUsage(TokenUsageReport report,DateTimeOffset now)
     {
         if(_todayTokens is null)return;
-        if(!_monitor.ViewModel.HasLiveUsage)
+        if(!_monitor.ViewModel.HasTokenUsage)
         {
             _todayTokens.Text="—";_todayTokens.ToolTip=null;
             if(_todayCost is not null)_todayCost.Text=Localization.Pick("读取中…","Loading…");

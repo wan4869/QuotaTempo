@@ -345,7 +345,11 @@ impl Canvas {
         for (i, offset) in [89, 58, 25].into_iter().enumerate() {
             let id = (i + 1) as i32;
             let hot = s.hover == id;
-            let bg = if hot {
+            let opening = id == 3
+                && (s.pressed == 3 || s.host.as_ref().is_some_and(|host| host.opening_quick()));
+            let bg = if opening {
+                Some(accent)
+            } else if hot {
                 Some(pick(0xdce5ff, 0x444d60))
             } else if id == 3 {
                 Some(pick(0xedf1f9, 0x303833))
@@ -357,7 +361,9 @@ impl Canvas {
                 w - offset,
                 header / 2 + if idle { 0 } else { 2 },
                 id,
-                if hot {
+                if opening {
+                    pick(0xffffff, 0x202733)
+                } else if hot {
                     accent
                 } else if id == 1 && s.busy {
                     gray

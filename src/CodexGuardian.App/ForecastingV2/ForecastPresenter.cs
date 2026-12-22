@@ -4,11 +4,14 @@ namespace CodexGuardian.App;
 
 public sealed record ForecastPanelState(string Balance,string Exhaustion,string Risk,
     string TodayRecordedTokens,string AdditionalBudget,string InitialBudgetExcess,
-    string Basis,IReadOnlyList<ForecastPoint> Series,IReadOnlyList<string> Notes);
+    string Basis,IReadOnlyList<ForecastPoint> Series,IReadOnlyList<string> Notes)
+{
+    public bool BudgetBlocked { get; init; }
+}
 
 public static class ForecastPresenter
 {
-    public static ForecastPanelState Present(ForecastOutput output,long recordedTodayTokens)
+    public static ForecastPanelState Present(ForecastOutput output,long recordedTodayTokens,bool budgetBlocked=false)
     {
         var balance=output.CurrentBalance?.Center is {} r
             ? Localization.Pick($"当前估计余 {r:0.#}%",$"Estimated current balance {r:0.#}%")
@@ -42,9 +45,10 @@ public static class ForecastPresenter
         var budget=output.Budget;
         var additional=budget?.RecommendedAdditionalTokens is {} tokens
             ? NumberDisplay.Format(tokens)+" Token"
+            : budgetBlocked ? Localization.Pick("预算基准待核对，暂不估算","Budget estimate paused pending baseline review")
             : output.Status==ForecastStatus.StaleSnapshot ? Localization.Pick("离线 · 等待最新额度","Offline · waiting for current quota")
             : output.Status==ForecastStatus.AwaitingReset ? Localization.Pick("等待重置后的额度","Waiting for quota after reset")
-            : budget is null ? Localization.Pick("正在同步额度记录","Synchronizing quota records")
+            : budget is null ? Localization.Pick("额度记录不足，暂不估算","Not enough quota history for an estimate")
             : Localization.Pick("当前模型暂无 Token 换算记录","No Token conversion records for this model");
         var excess=budget?.AttributionComplete==true && budget.TokensBeyondFrozenAnchor is {} beyond
             ? NumberDisplay.Format(beyond)+" Token"
@@ -56,7 +60,8 @@ public static class ForecastPresenter
             $"Initial suggestion from {Local(budget.ProposedAnchor.CreatedAt)} · ")+basis;
         if(output.StressExhaustionAt is {} stress && output.Risk!=RiskGrade.Unknown)
             basis+=Localization.Pick($" 压力场景 {Local(stress)} 用完。",$" Stress scenario runs out at {Local(stress)}.");
-        return new(balance,exhaustion,risk,NumberDisplay.Format(recordedTodayTokens),additional,excess,basis,output.Points,output.Notes);
+        return new(balance,exhaustion,risk,NumberDisplay.Format(recordedTodayTokens),additional,excess,basis,output.Points,output.Notes)
+            { BudgetBlocked = budgetBlocked };
     }
     private static string Local(DateTimeOffset at)=>at.ToOffset(BeijingClock.Offset).ToString("MM-dd HH:mm",System.Globalization.CultureInfo.InvariantCulture)+"";
 }

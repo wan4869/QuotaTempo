@@ -15,6 +15,9 @@ pub(super) struct Host {
     quitting: bool,
 }
 impl Host {
+    pub(super) fn opening_quick(&self) -> bool {
+        self.starting_quick || self.pending.contains(&"quick")
+    }
     pub(super) fn command(&mut self, action: &'static str) {
         self.send(action, action.into());
     }
@@ -31,7 +34,7 @@ impl Host {
         if self.quitting || matches!(action, "event" | "maintenance" | "register") {
             return false;
         }
-        if action == "quick" && (self.starting_quick || self.pending.contains(&"quick")) {
+        if action == "quick" && self.opening_quick() {
             return false;
         }
         if self.pending.back() == Some(&action) && action != "toggle" {
@@ -149,8 +152,10 @@ impl State {
         });
         self.slide = None;
         self.spinning = None;
-        self.pressed = 0;
-        self.hover = 0;
+        if mode != "prepare" {
+            self.pressed = 0;
+            self.hover = 0;
+        }
         self.drag = None;
         unsafe {
             KillTimer(h, 2);
