@@ -1,28 +1,51 @@
 # QuotaTempo
 
-我用 Codex 时最常看的两个数字，是这周还剩多少额度，以及手头这个任务已经跑了多久。以前得来回切窗口，现在把它们放在了屏幕边上。
+我用 Codex 时，常常只想瞄一眼这周还剩多少额度、手上的任务跑了多久。QuotaTempo 把这两个数字放在 Windows 桌面边上，任务结束时还可以弹一张用量小票。
 
-![两个任务同时运行时的小窗](assets/screenshots/widget.png)
+**[下载 Windows x64 便携版 ↓](https://github.com/wan4869/QuotaTempo/releases/latest/download/QuotaTempo-win-x64.zip)**　[版本说明与校验文件](https://github.com/wan4869/QuotaTempo/releases/latest) · [从源码运行](#从源码运行) · [隐私说明](docs/privacy.md)
 
-**Windows 10 2004 及以上 · x64 · 简体中文**　[从源码运行](#从源码运行) · [数据与隐私](docs/privacy.md) · [更新记录](CHANGELOG.md)
+Windows 10 2004 及以上或 Windows 11 · x64 · 简体中文 · 内含 .NET 运行时
 
-QuotaTempo is a Windows widget for Codex. It shows quota resets, live token usage and task receipts. The interface is in Simplified Chinese.
+A Windows widget for Codex quota resets, live token usage and task receipts. [Download the ZIP](https://github.com/wan4869/QuotaTempo/releases/latest/download/QuotaTempo-win-x64.zip) and run `CodexQuotaDesk.exe` after extraction.
+
+![QuotaTempo 实机演示，从两个同时运行的任务展开速览，查看七天用量和各模型的 Token 明细](assets/screenshots/QuotaTempo-demo.gif)
+
+演示使用模拟记录。测试环境没有登录 Codex，所以小窗显示「离线」，额度沿用上一次的读数。
+
+## 第一次用
+
+1. 打开电脑上的 Codex，确认已经登录。
+2. 下载上面的 `QuotaTempo-win-x64.zip`，右键选择「全部解压」。
+3. 打开解压后的 `QuotaTempo` 文件夹，双击 **`CodexQuotaDesk.exe`**。可以给它建个桌面快捷方式，旁边的 DLL 和子目录请留在原处。
+
+便携版无需安装，设置和历史记录默认保存在 `%USERPROFILE%\.codex-guardian\data`。更新时先从托盘退出旧版，把新版解压到新文件夹再启动。程序尚未做代码签名，可在[发布页](https://github.com/wan4869/QuotaTempo/releases/latest)下载 `SHA256SUMS.txt` 核对文件。
+
+<details>
+<summary><strong>English · Download and quick start</strong></summary>
+
+Open the widget to see your weekly quota and active tasks. Double-click a task to return to its Codex conversation. The usage panel lets you compare days, tasks and models.
+
+1. Sign in to Codex on your PC.
+2. [Download the Windows x64 ZIP](https://github.com/wan4869/QuotaTempo/releases/latest/download/QuotaTempo-win-x64.zip) and extract the entire folder.
+3. Run `CodexQuotaDesk.exe`. Keep the DLLs and subfolders alongside it.
+
+Windows 10 version 2004 or later, including Windows 11. The ZIP includes .NET. The app is unsigned and the interface is in Simplified Chinese. It reads local Codex session logs and uses your existing Codex login for quota updates. Settings and usage history stay in `%USERPROFILE%\.codex-guardian\data` by default. The demo uses sample data.
+
+</details>
 
 ## 平时怎么用
 
-- **看剩余额度**　先登录 Codex，再运行 `CodexQuotaDesk.exe`。小窗显示周额度和重置倒计时。部分套餐还会显示 5 小时额度。离线时会标出来，旧读数可能已经过期。
-- **看正在跑的任务**　每行显示任务名、耗时、Token 数、输出速度和缓存命中率。双击一行回到对应的 Codex 对话。速度根据已经写入的记录计算，日志没更新时数字也不会跟着变。
-- **找出哪个任务用得多**　点小窗右边的箭头展开速览，再点「额度与用量」。在「对话」里选项目或任务，可以按模型看明细。「用量」里的本机记录支持按天、周、月查看，也可以导出 CSV。
-- **收起来**　拖动小窗可以吸附到屏幕边缘。点减号会留下一个把手，点它就能恢复。托盘菜单也能打开设置。
-
-![对话页按模型拆分用量](assets/screenshots/task-analysis.png)
+- **看额度**　小窗显示周额度和重置倒计时，部分套餐还会显示 5 小时额度。看到「离线」时，先确认 Codex 已登录并运行，再点刷新。新装后如果没有用量记录，可以先在 Codex 里跑一个任务。
+- **看进度**　每行是一个任务，能看到耗时、Token、输出速度和缓存命中率。双击这一行就能回到对应的 Codex 对话。速度按已经写入日志的记录计算。
+- **查明细**　点小窗右侧的箭头，再点「额度与用量」。在「用量」里按天、周、月查看本机记录或导出 CSV。在「对话」里选一个任务，看看各模型用了多少 Token。
+- **收起小窗**　拖到屏幕边缘可以吸附。点减号只留一个把手，点把手就能恢复。设置也可以从托盘打开。
 
 <details>
-<summary>查看用量页截图</summary>
+<summary>查看完整截图 · 用量趋势和任务明细</summary>
 
 ![按日期和模型查看 Token 用量](assets/screenshots/usage-records.png)
 
-截图使用模拟记录。演示环境没有登录真实账号，因此截图里的额度停留在上一次读数。
+![对话页按模型拆分用量](assets/screenshots/task-analysis.png)
 
 </details>
 
@@ -51,7 +74,7 @@ QuotaTempo is a Windows widget for Codex. It shows quota resets, live token usag
 
 ## 从源码运行
 
-仓库里放的是源码。请先安装 .NET 8 SDK、Rust stable（x86_64-pc-windows-msvc）、Visual Studio 的 C++ x64 生成工具和 Windows SDK。在 x64 开发者 PowerShell 中进入仓库根目录，依次执行下面的命令。
+如果只想用小窗，下载[便携版](https://github.com/wan4869/QuotaTempo/releases/latest/download/QuotaTempo-win-x64.zip)就行。自己编译需要安装 .NET 8 SDK、Rust stable（x86_64-pc-windows-msvc）、Visual Studio 的 C++ x64 生成工具和 Windows SDK。在 x64 开发者 PowerShell 中进入仓库根目录，依次执行下面的命令。
 
 ```powershell
 dotnet publish .\src\CodexGuardian.App\CodexGuardian.App.csproj -c Release -r win-x64 --self-contained true -o .\artifacts\win-x64
@@ -73,7 +96,9 @@ dotnet test .\tests\CodexGuardian.Tests -c Release
 
 ## 数据放在哪儿？
 
-默认放在 `%USERPROFILE%\.codex-guardian\data`，也可以用 `CODEX_GUARDIAN_HOME` 指定根目录。程序读取本机 Codex 会话日志，日志可能包含对话正文。账号映射里可能有邮箱，任务标题、路径、截图和 CSV 也可能暴露项目信息。反馈问题时请先打码，别把整份日志、缓存或登录文件贴到 Issue 里。
+查额度沿用 Codex 的登录状态，QuotaTempo 不需要你填写 API 密钥。
+
+设置和历史记录默认放在 `%USERPROFILE%\.codex-guardian\data`，也可以用 `CODEX_GUARDIAN_HOME` 指定根目录。程序读取本机 Codex 会话日志，日志可能包含对话正文。账号映射里可能有邮箱，任务标题、路径、截图和 CSV 也可能暴露项目信息。反馈问题时请先打码，别把整份日志、缓存或登录文件贴到 Issue 里。
 
 价格、汇率、公共重置信号和官方额度需要联网。具体请求和本机保存的字段见[隐私说明](docs/privacy.md)与[安全说明](SECURITY.md)。
 
@@ -81,6 +106,6 @@ dotnet test .\tests\CodexGuardian.Tests -c Release
 
 QuotaTempo 基于 [Codex Guardian](https://github.com/bluegunsmoke/codex-quota-guardian) 独立维护，沿用 [MIT 许可](LICENSE)，保留原作者声明。感谢上游贡献者。项目与 OpenAI 无隶属关系。
 
-[来源与改动](docs/PROVENANCE.md) · [第三方声明](THIRD-PARTY-NOTICES.md) · [贡献指南](CONTRIBUTING.md)
+[更新记录](CHANGELOG.md) · [来源与改动](docs/PROVENANCE.md) · [第三方声明](THIRD-PARTY-NOTICES.md) · [贡献指南](CONTRIBUTING.md)
 
 仓库内部分旧发布报告和脚本继承自上游，描述的是当时的版本。
