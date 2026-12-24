@@ -36,7 +36,7 @@ public sealed class ForecastCoordinator : IDisposable
 {
     private readonly object _gate = new();
     private readonly Guid _owner = Guid.NewGuid();
-    private readonly JsonBudgetAnchorStore _anchors;
+    private readonly Lazy<JsonBudgetAnchorStore> _anchors;
     private readonly ForecastCache _cache = new();
     private readonly SynchronizationContext _ui;
     private readonly Action<ForecastPublication?> _publish;
@@ -54,8 +54,12 @@ public sealed class ForecastCoordinator : IDisposable
 
     public ForecastCoordinator(JsonBudgetAnchorStore anchors, SynchronizationContext ui,
         Action<ForecastPublication?> publish, Action<ForecastFailure> onError)
+        : this(new Lazy<JsonBudgetAnchorStore>(anchors ?? throw new ArgumentNullException(nameof(anchors))),ui,publish,onError) { }
+
+    internal ForecastCoordinator(Lazy<JsonBudgetAnchorStore> anchors, SynchronizationContext ui,
+        Action<ForecastPublication?> publish, Action<ForecastFailure> onError)
     {
-        _anchors = anchors ?? throw new ArgumentNullException(nameof(anchors));
+        _anchors = anchors;
         _ui = ui ?? throw new ArgumentNullException(nameof(ui));
         _publish = publish ?? throw new ArgumentNullException(nameof(publish));
         _onError = onError ?? throw new ArgumentNullException(nameof(onError));
@@ -131,7 +135,7 @@ public sealed class ForecastCoordinator : IDisposable
                     if (candidate is not null)
                     {
                         ValidateCommit(candidate, input, epoch);
-                        stored = _anchors.RememberFirst(candidate);
+                        stored = _anchors.Value.RememberFirst(candidate);
                         ValidateCommit(stored, input, epoch);
                     }
                 }
@@ -192,13 +196,16 @@ public sealed class ForecastCoordinator : IDisposable
         var frozen = loaded with { Anchor = null,
             Calls = loaded.Calls.Select(c => c with { MeterSlices = c.MeterSlices.ToArray() }).ToArray(),
             Quotas = loaded.Quotas.ToArray(), Coverage = loaded.Coverage.ToArray(), Rates = loaded.Rates.ToArray() };
+        // Deserializing years of anchors must not hold the UI ticket gate.
+        var anchors = _anchors.Value;
+        token.ThrowIfCancellationRequested();
         var evidence = EvidenceBuilder.Build(frozen);
         BudgetAnchorResolution resolution;
         lock (_gate)
         {
             RequireCurrent(ticket, token);
             resolution = evidence.Epoch is { } epoch
-                ? _anchors.Resolve(frozen.Scope, epoch, BeijingClock.Date(frozen.Now), frozen.Now)
+                ? anchors.Resolve(frozen.Scope, epoch, BeijingClock.Date(frozen.Now), frozen.Now)
                 : new(null, false, false, false, null);
         }
         return new(frozen with { Anchor = resolution.Anchor }, evidence.Epoch,

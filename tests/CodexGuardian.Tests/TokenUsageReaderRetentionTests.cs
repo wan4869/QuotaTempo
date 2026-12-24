@@ -103,8 +103,10 @@ public sealed class TokenUsageReaderRetentionTests
         Assert.Equal(36,(await widget.ReadAsync(since)).Total.TotalTokens);
     }
 
-    [Fact]
-    public async Task LargeLogResumesOpenTurnAndRejectsChangedPrefix()
+    [Theory]
+    [InlineData(8)]
+    [InlineData(32)]
+    public async Task LargeLogResumesOpenTurnAndRejectsChangedPrefix(int sizeMiB)
     {
         var home=Path.Combine(TestPaths.Root,"persistent-log",Guid.NewGuid().ToString("N"));
         var path=Path.Combine(Directory.CreateDirectory(Path.Combine(home,"sessions")).FullName,"large.jsonl");
@@ -119,7 +121,7 @@ public sealed class TokenUsageReaderRetentionTests
                 Row("a")+Limit(28)+Line("response_item",new{type="function_call",call_id="pending"},1));
             var padding=Line("response_item",new{type="message",text=new string('x',1024*1024)});
             await using(var writer=File.AppendText(path))
-                for(int i=0;i<32;i++)await writer.WriteAsync(padding);
+                for(int i=0;i<sizeMiB;i++)await writer.WriteAsync(padding);
             var first=new CodexTokenUsageReader(home,cache,false);
             Assert.Single((await first.ReadAsync(At)).Rows);
             var sidecar=Assert.Single(Directory.GetFiles(cache,"*.resume",SearchOption.AllDirectories));

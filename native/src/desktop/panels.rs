@@ -6,6 +6,13 @@ use std::{
     process::Stdio,
 };
 
+// A short hover may load the runtime, but no account, log or setting is
+// read by the host before an actual command arrives on this private pipe.
+pub(super) struct Launch {
+    snapshot: Value,
+    commands: Receiver<String>,
+}
+
 pub(super) struct Host {
     pid: u32,
     input: Sender<String>,
@@ -25,8 +32,10 @@ impl Host {
         if !self.enqueue(action) {
             return;
         }
-        unsafe {
-            AllowSetForegroundWindow(self.pid);
+        if self.pid != 0 {
+            unsafe {
+                AllowSetForegroundWindow(self.pid);
+            }
         }
         let _ = self.input.send(wire);
     }
@@ -91,36 +100,6 @@ impl State {
             host.command(mode);
             return;
         }
-        let Ok(exe) = env::current_exe() else { return };
-        let child = Command::new(exe)
-            .creation_flags(CREATE_NO_WINDOW)
-            .arg("--ui-host")
-            .env("QT_PANEL", mode)
-            .env("QT_ANCHOR", self.anchor(h))
-            .env("QT_FRESH", if self.stale() { "0" } else { "1" })
-            .env("QT_SINCE", self.since.to_string())
-            .env("QT_HIDDEN", if self.hidden { "1" } else { "0" })
-            .env("QT_MUTED", if self.muted { "1" } else { "0" })
-            .env("QT_LOW", if self.low { "1" } else { "0" })
-            .env_remove("QT_EXIT")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn();
-        let Ok(mut child) = child else {
-            self.next = now() + 60000;
-            unsafe {
-                MessageBoxW(
-                    h,
-                    w!("无法打开面板，请检查安装目录中的程序文件。"),
-                    w!("QuotaTempo"),
-                    MB_ICONERROR,
-                );
-            }
-            return;
-        };
-        let mut stdin = child.stdin.take().expect("piped stdin");
-        let stdout = child.stdout.take().expect("piped stdout");
-        let pid = child.id();
         let (input, commands) = mpsc::channel::<String>();
         // Pass only the three displayed rows over the private pipe. They are
         // for the first frame, never for accounting or receipt detection.
@@ -136,14 +115,14 @@ impl State {
             })
             .collect();
         let snapshot = json!({
+            "Mode": mode, "Anchor": self.anchor(h), "Fresh": !self.stale(),
+            "Hidden": self.hidden, "Muted": self.muted, "Low": self.low, "Since": self.since,
             "Observation": self.verified,
             "Count": self.tasks.len(),
             "Tasks": preview,
         });
-        let target = h as usize;
-        let tx = self.tx.clone();
         self.host = Some(Host {
-            pid,
+            pid: 0,
             input,
             ready: false,
             starting_quick: mode == "quick",
@@ -160,20 +139,56 @@ impl State {
         unsafe {
             KillTimer(h, 2);
             KillTimer(h, 3);
-            AllowSetForegroundWindow(pid);
+            KillTimer(h, 4);
+            KillTimer(h, 5);
         }
-        // Keep pipe I/O off the message loop, including during slow WPF startup.
-        thread::spawn(move || {
-            if writeln!(stdin, "{snapshot}").is_err() {
+        let sender = self.warm.take().unwrap_or_else(|| self.start_runtime(h));
+        if sender.send(Launch { snapshot, commands }).is_err() {
+            self.launch_failed(h);
+        }
+    }
+    pub(super) fn launch_failed(&mut self, h: HWND) {
+        let quitting = self.host.take().is_some_and(|host| host.quitting);
+        self.next = now() + 60000;
+        unsafe {
+            if quitting {
+                PostQuitMessage(0);
                 return;
             }
-            for action in commands {
-                if writeln!(stdin, "{action}").is_err() {
-                    break;
-                }
-            }
-        });
+            paint::Canvas::show(h, self, null_mut());
+            MessageBoxW(
+                h,
+                w!("无法打开面板，请检查安装目录中的程序文件。"),
+                w!("QuotaTempo"),
+                MB_ICONERROR,
+            );
+        }
+    }
+    pub(super) fn start_runtime(&self, h: HWND) -> Sender<Launch> {
+        let (sender, rx) = mpsc::channel::<Launch>();
+        let target = h as usize;
+        let tx = self.tx.clone();
+        // Never call CreateProcess from the window thread. Even the mouse-up
+        // and capture-change messages must be handled while Windows starts it.
         thread::spawn(move || {
+            let child = env::current_exe().and_then(|exe| {
+                Command::new(exe)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .arg("--ui-host")
+                    .env("QT_PANEL", "standby")
+                    .env_remove("QT_EXIT")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+            });
+            let Ok(Launch { snapshot, commands }) = rx.recv() else {
+                // Expired hover or widget exit: close stdin so startup exits
+                // before creating a window or acquiring the application mutex.
+                if let Ok(mut child) = child {
+                    let _ = child.wait();
+                }
+                return;
+            };
             let post = |event| {
                 if tx.send(event).is_ok() {
                     unsafe {
@@ -181,6 +196,27 @@ impl State {
                     }
                 }
             };
+            let Ok(mut child) = child else {
+                post(Event::LaunchFailed);
+                return;
+            };
+            let mut stdin = child.stdin.take().expect("piped stdin");
+            let stdout = child.stdout.take().expect("piped stdout");
+            unsafe {
+                AllowSetForegroundWindow(child.id());
+            }
+            post(Event::Started(child.id()));
+            // Keep pipe I/O off the message loop, including during slow WPF startup.
+            thread::spawn(move || {
+                if writeln!(stdin, "{snapshot}").is_err() {
+                    return;
+                }
+                for action in commands {
+                    if writeln!(stdin, "{action}").is_err() {
+                        break;
+                    }
+                }
+            });
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 if let Ok(message) = serde_json::from_str::<Value>(&line) {
                     if message["Panel"] == true {
@@ -192,6 +228,12 @@ impl State {
                 child.wait().ok().and_then(|status| status.code()),
             ))
         });
+        sender
+    }
+    pub(super) fn started(&mut self, pid: u32) {
+        if let Some(host) = self.host.as_mut() {
+            host.pid = pid;
+        }
     }
     pub(super) fn panel_message(&mut self, h: HWND, mut message: Value) {
         let Some(host) = self.host.as_mut() else {
@@ -280,6 +322,24 @@ mod tests {
             pending: Default::default(),
             quitting: false,
         }
+    }
+
+    #[test]
+    fn release_before_process_start_queues_one_open_with_its_anchor() {
+        let (input, commands) = mpsc::channel();
+        let mut host = Host {
+            input,
+            starting_quick: false,
+            ..host()
+        };
+        host.send("quick", "quick:310,42".into());
+        host.send("quick", "quick:310,42".into());
+        host.acknowledge(None); // The prepare message is not a quick acknowledgement.
+        assert!(host.opening_quick());
+        assert_eq!(commands.try_recv().unwrap(), "quick:310,42");
+        assert!(commands.try_recv().is_err());
+        host.acknowledge(Some("quick"));
+        assert!(!host.opening_quick());
     }
 
     #[test]

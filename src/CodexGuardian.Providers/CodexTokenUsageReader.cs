@@ -37,6 +37,7 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
     private sealed record LogCheckpoint(SessionParser Parser, long ObservedLength,
         DateTime Created, DateTime Modified, long Offset, byte[] Boundary, DateTime LastActivityUtc,long SavedOffset,DateTime LastCacheWrite);
     private const string CacheDirectoryName = "token-record-cache-v10";
+    private const long ResumeInterval = 8L * 1024 * 1024;
     private static readonly TimeSpan LiveCheckpointRetention = TimeSpan.FromMinutes(15);
     private static readonly IComparer<QuotaSnapshot> ByCaptureTime =
         Comparer<QuotaSnapshot>.Create((left, right) => left.CapturedAt.CompareTo(right.CapturedAt));
@@ -140,7 +141,8 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
             foreach (var pair in state.Files)
                 if (!pair.Value.TryGetTarget(out _)) state.Files.Remove(pair.Key);
         var files=EnumerateFiles().Where(file => file.LastWriteTimeUtc >= modifiedSince).ToArray();
-        var ready=await PreloadAsync(files,cacheDirectory,state,cancellationToken).ConfigureAwait(false);
+        var resumed=new Dictionary<string,FileRead>(StringComparer.OrdinalIgnoreCase);
+        var ready=await PreloadAsync(files,cacheDirectory,state,since,resumed,cancellationToken).ConfigureAwait(false);
         foreach (var info in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -163,7 +165,8 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
                 if (state.Files.TryGetValue(file, out var live)) live.TryGetTarget(out parsed);
                 var projected=false;
                 if(parsed is null && ready is not null && ready.Remove(file,out parsed))projected=!includeQuotaSnapshots;
-                if (parsed is null && cachePath is not null && (!sameRange || previous is null))
+                if (parsed is null && cachePath is not null && (!sameRange || previous is null) &&
+                    !(state.LiveCheckpoints.TryGetValue(file,out var active) && active.Parser.Since<=since))
                     parsed = await ReadStoredSessionAsync(cachePath, state.ReadOptions, cancellationToken).ConfigureAwait(false);
                 var stable = parsed is not null && parsed.Length == length && parsed.Modified == modified && parsed.Since <= since;
                 if (!stable)
@@ -176,7 +179,8 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
                     // growth is also live activity. ReadFileAsync still verifies identity and boundary.
                     var priorLength = previous?.Data.Length ?? parsed?.Length;
                     var track = modified >= activeSince || checkpoint is not null || priorLength < length;
-                    var result = await ReadFileAsync(info, parseSince, checkpoint, track, cachePath, cancellationToken).ConfigureAwait(false);
+                    var result = resumed.Remove(file,out var prepared) ? prepared :
+                        await ReadFileAsync(info, parseSince, checkpoint, track, cachePath, cancellationToken).ConfigureAwait(false);
                     projected=false;
                     parsed = result.Data;
                     if (result.Checkpoint is { } next) state.LiveCheckpoints[file] = next;
@@ -387,7 +391,9 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
         }
     }
 
-    private static async Task<(CachedSession Data, LogCheckpoint? Checkpoint, bool Success)> ReadFileAsync(
+    private sealed record FileRead(CachedSession Data, LogCheckpoint? Checkpoint, bool Success);
+
+    private static async Task<FileRead> ReadFileAsync(
         FileInfo file, DateTimeOffset since, LogCheckpoint? checkpoint, bool track, string? cachePath, CancellationToken cancellationToken)
     {
         var length = file.Length;
@@ -411,7 +417,7 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
                 else stream.Position = 0;
             }
 
-            var resumePath=track && decompressed is null && length>=32L*1024*1024 && cachePath is not null
+            var resumePath=track && decompressed is null && length>=ResumeInterval && cachePath is not null
                 ? cachePath+".resume" : null;
             var savedOffset=parser is null ? 0 : checkpoint!.SavedOffset;
             var lastCacheWrite=parser is null ? DateTime.MinValue : checkpoint!.LastCacheWrite;
@@ -419,6 +425,9 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
             {
                 parser=await TryResumeAsync(resumePath,stream,file,since,cancellationToken).ConfigureAwait(false);
                 savedOffset=stream.Position;
+                // Reopening a live log should not recompress a recent cache.
+                if(parser is not null && cachePath is not null && File.Exists(cachePath))
+                    lastCacheWrite=File.GetLastWriteTimeUtc(cachePath);
             }
             parser ??= new SessionParser(path, since);
             using var reader = new TokenUsageJsonlReader(decompressed is null ? stream : decompressed);
@@ -436,18 +445,22 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
             if (track && decompressed is null && !incompleteRecordApplied && reader.CompletedOffset > 0)
             {
                 var boundary = await ReadBoundaryAsync(stream, reader.CompletedOffset, cancellationToken).ConfigureAwait(false);
-                if(resumePath is not null && (savedOffset==0 || reader.CompletedOffset-savedOffset>=64L*1024*1024))
+                // Avoid rescanning tens of MB every time the short-lived panel
+                // restarts. Throttle writes during a burst on the same reader.
+                var growth=reader.CompletedOffset-savedOffset;
+                if(resumePath is not null && (savedOffset==0 || growth>=64L*1024*1024 ||
+                    growth>=ResumeInterval && (checkpoint is null || DateTime.UtcNow-lastCacheWrite>=TimeSpan.FromMinutes(1))))
                 {
                     if(await SaveResumeAsync(resumePath,stream,file,parser,reader.CompletedOffset,cancellationToken).ConfigureAwait(false))
                         savedOffset=reader.CompletedOffset;
                 }
                 next = new(parser, length, created, modified, reader.CompletedOffset, boundary, DateTime.UtcNow,savedOffset,lastCacheWrite);
             }
-            return (parser.Snapshot(length, modified), next, true);
+            return new(parser.Snapshot(length, modified), next, true);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return (new(length, modified, since, [], Path.GetFileNameWithoutExtension(path), false,
+            return new(new(length, modified, since, [], Path.GetFileNameWithoutExtension(path), false,
                 DateTimeOffset.MinValue, [], [], null, null), null, false);
         }
     }

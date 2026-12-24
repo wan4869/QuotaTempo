@@ -397,6 +397,23 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
         let x = (lp as i16 as f64 / s.dpi) as i32;
         let y = ((lp >> 16) as i16 as f64 / s.dpi) as i32;
         match msg {
+            WM_TIMER if wp == 4 => {
+                KillTimer(h, 4);
+                if s.hover == 3
+                    && s.pressed == 0
+                    && !s.hidden
+                    && !s.expanded
+                    && s.host.is_none()
+                    && s.warm.is_none()
+                {
+                    s.warm = Some(s.start_runtime(h));
+                    SetTimer(h, 5, 3000, None);
+                }
+            }
+            WM_TIMER if wp == 5 => {
+                KillTimer(h, 5);
+                s.warm = None;
+            }
             WM_TIMER if wp == 2 => {
                 if let Some((start, end, ms)) = s.slide {
                     let t = ((now() - ms) as f64 / 115.).clamp(0., 1.);
@@ -514,6 +531,11 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
                     s.hint(h, hit, x, y);
                     if hit != s.hover {
                         s.hover = hit;
+                        if hit == 3 && s.host.is_none() && s.warm.is_none() {
+                            SetTimer(h, 4, 90, None);
+                        } else {
+                            KillTimer(h, 4);
+                        }
                         Canvas::show(h, s, null_mut());
                         TrackMouseEvent(&mut TRACKMOUSEEVENT {
                             cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -528,6 +550,7 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
                 }
             }
             675 => {
+                KillTimer(h, 4);
                 s.hover = 0;
                 Canvas::show(h, s, null_mut());
             }

@@ -14,7 +14,8 @@ namespace CodexGuardian.App;
 public partial class App : System.Windows.Application, IDisposable
 {
     internal sealed record TaskPreview(string Key,string Title,long Start,long Tokens,double? Hit,double? Rate);
-    internal sealed record WidgetSnapshot(System.Text.Json.JsonElement Observation,int Count,TaskPreview[] Tasks);
+    internal sealed record WidgetSnapshot(System.Text.Json.JsonElement Observation,int Count,TaskPreview[] Tasks,
+        string Mode,string Anchor,bool Fresh,bool Hidden,bool Muted,bool Low,long Since);
     internal WidgetSnapshot? StartupWidget {get;private set;}
     private bool _returnToWidget;
     private bool _openingFromWidget;
@@ -86,28 +87,44 @@ public partial class App : System.Windows.Application, IDisposable
     public bool IsShuttingDown { get; private set; }
     public bool IsMainWindowHiddenByUser { get; private set; }
 
-    protected override void OnStartup(StartupEventArgs e)
+    protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        var mode=Environment.GetEnvironmentVariable("QT_PANEL");
+        _returnToWidget=e.Args.Contains("--ui-host") && mode is not null;
+        var commands=_returnToWidget ? new System.IO.StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8) : null;
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        if(commands is not null)
+        {
+            // The resident may still be waiting for a click. Keep the dispatcher
+            // available for Windows messages while the pipe is idle.
+            try
+            {
+                if(await commands.ReadLineAsync() is {} line)
+                    StartupWidget=System.Text.Json.JsonSerializer.Deserialize<WidgetSnapshot>(line);
+            }
+            catch(Exception ex) when(ex is System.Text.Json.JsonException or System.IO.IOException) { }
+            if(StartupWidget is not {} startup)
+            {
+                commands.Dispose();
+                Shutdown(73);
+                return;
+            }
+            mode=startup.Mode;
+            Environment.SetEnvironmentVariable("QT_SINCE",startup.Since.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Environment.SetEnvironmentVariable("QT_LOW",startup.Low ? "1":"0");
+        }
         _singleInstanceMutex = new Mutex(initiallyOwned: true, "Local\\CodexQuotaDesk.App", out var isFirstInstance);
         if (!isFirstInstance)
         {
+            commands?.Dispose();
             Shutdown();
             return;
         }
-        ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        var mode=Environment.GetEnvironmentVariable("QT_PANEL");
-        _returnToWidget=e.Args.Contains("--ui-host") && mode is not null;
         var dashboard=mode is "dashboard" or "settings" || e.Args.Contains("--dashboard",StringComparer.OrdinalIgnoreCase);
         if(dashboard && mode!="settings")_initialRead=new();
         var prices=Task.Run(ModelPriceSync.Load);
         Settings = SettingsStore.Load();
-        var commands=_returnToWidget ? new System.IO.StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8) : null;
-        if(commands?.ReadLine() is {} line)
-        {
-            try{StartupWidget=System.Text.Json.JsonSerializer.Deserialize<WidgetSnapshot>(line);}
-            catch(System.Text.Json.JsonException){ /* Fall back to the live read. */ }
-        }
         var initialQuota=StartupWidget?.Observation.ValueKind==System.Text.Json.JsonValueKind.Object
             ? AutoPause.RestoreObservation(Settings.AutoPause,StartupWidget.Observation.GetRawText()) : null;
         Localization.Apply(Settings.LanguageCode);
@@ -117,7 +134,7 @@ public partial class App : System.Windows.Application, IDisposable
         MainWindow = new MainWindow();
         var quick=_returnToWidget && mode is "quick" or "prepare";
         if(initialQuota is not null)((MainWindow)MainWindow).ViewModel.RestoreDisplay(initialQuota,
-            quick && Environment.GetEnvironmentVariable("QT_FRESH")=="1");
+            quick && StartupWidget?.Fresh==true);
         if(quick)((MainWindow)MainWindow).ViewModel.PreloadUsage(Settings.HighResponseTokenThreshold);
         _miniWindow=new MiniQuotaWindow(this,(MainWindow)MainWindow,_returnToWidget);
         _openingFromWidget=_returnToWidget && mode=="quick";
@@ -125,20 +142,23 @@ public partial class App : System.Windows.Application, IDisposable
         // monitor geometry. Rust keeps the same visible widget and hit targets.
         if(_returnToWidget)
         {
-            _residentCenter=Environment.GetEnvironmentVariable("QT_ANCHOR");
+            _residentCenter=StartupWidget?.Anchor;
             if(!quick)_miniWindow.PrepareAnchor(_residentCenter);
         }
         else _miniWindow.ShowDocked();
-        if(_returnToWidget && Environment.GetEnvironmentVariable("QT_MUTED")=="1")SetReceiptBatchMuted(true);
-        if(_returnToWidget && Environment.GetEnvironmentVariable("QT_HIDDEN")=="1")HideMainWindow();
-        if(mode=="settings")Dispatcher.BeginInvoke(()=>ShowSettings());
-        else if(dashboard)Dispatcher.BeginInvoke(ShowDashboard);
+        if(_returnToWidget && StartupWidget?.Muted==true)SetReceiptBatchMuted(true);
+        if(_returnToWidget && StartupWidget?.Hidden==true)HideMainWindow();
+        await prices;
+        if(mode=="settings")_=Dispatcher.BeginInvoke(()=>ShowSettings());
+        else if(dashboard)_=Dispatcher.BeginInvoke(ShowDashboard);
 
-        prices.GetAwaiter().GetResult();
         if(commands is not null)
         {
             _residentOutput=new System.IO.StreamWriter(Console.OpenStandardOutput(),new System.Text.UTF8Encoding(false)){AutoFlush=true};
-            _=Task.Run(()=>ReadResidentCommandsAsync(commands));
+            // A blocking Windows pipe must not compete with log reads or
+            // forecasts on the thread pool, especially during a cold start.
+            new Thread(()=>ReadResidentCommands(commands))
+                {IsBackground=true,Name="QuotaTempo panel commands"}.Start();
             if(mode=="quick")ExpandQuickPanel();
             else
             {
@@ -175,7 +195,7 @@ public partial class App : System.Windows.Application, IDisposable
             if(!IsShuttingDown){UpdateTray();if(TaskShutdown.Enabled)await TaskShutdown.CheckAsync(((MainWindow)MainWindow).ViewModel.Conversations.Select(c=>c.Session).ToArray(),DateTimeOffset.UtcNow);}
             if(_returnToWidget && !IsShuttingDown)TryReturnToWidget();
         };_trayTimer.Start();
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,async ()=>
+        _=Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,async ()=>
         {
             if(quick && initialQuota is not null && _trayPanel?.IsVisible==true &&
                 Settings.EnablePersonalizedAnalysis && !(Settings.HiddenTraySections??[]).Contains("budget"))
@@ -185,7 +205,7 @@ public partial class App : System.Windows.Application, IDisposable
             await ((MainWindow)MainWindow).StartMonitoringAsync();
             _monitorReady=true;
         });
-        if(e.Args.Contains("--tray-panel",StringComparer.OrdinalIgnoreCase)) Dispatcher.BeginInvoke(ShowMainWindow);
+        if(e.Args.Contains("--tray-panel",StringComparer.OrdinalIgnoreCase)) _=Dispatcher.BeginInvoke(ShowMainWindow);
     }
 
     private void TryReturnToWidget()
@@ -227,16 +247,16 @@ public partial class App : System.Windows.Application, IDisposable
         catch(System.IO.IOException){Dispatcher.BeginInvoke(RequestExit);}
     }
 
-    private async Task ReadResidentCommandsAsync(System.IO.StreamReader reader)
+    private void ReadResidentCommands(System.IO.StreamReader reader)
     {
         using(reader)
         {
             try
             {
-                while(await reader.ReadLineAsync().ConfigureAwait(false) is {} command)
+                while(reader.ReadLine() is {} command)
                 {
                     if(Dispatcher.HasShutdownStarted)return;
-                    await Dispatcher.InvokeAsync(()=>
+                    Dispatcher.Invoke(()=>
                     {
                         if(IsShuttingDown)return;
                         _idleTicks=0;
@@ -254,7 +274,7 @@ public partial class App : System.Windows.Application, IDisposable
                             case "exit": RequestExit();return;
                         }
                         PublishResidentState(action[0]);
-                    });
+                    },System.Windows.Threading.DispatcherPriority.Normal);
                 }
             }
             catch(Exception ex) when(ex is System.IO.IOException or OperationCanceledException){ }

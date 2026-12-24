@@ -124,15 +124,24 @@ public sealed partial class CodexTokenUsageReader
     // A new reader may need hundreds of gzip files. Bound decoder concurrency and
     // merge in directory order so equal-timestamp response winners remain stable.
     private async Task<Dictionary<string,CachedSession>?> PreloadAsync(FileInfo[] files,string? root,
-        ReadState state,CancellationToken cancellationToken)
+        ReadState state,DateTimeOffset since,Dictionary<string,FileRead> resumed,CancellationToken cancellationToken)
     {
         if(!NativeCache.Available || root is null || _reportFiles.Count!=0)return null;
         var results=new CachedSession?[files.Length];
+        var reads=new FileRead?[files.Length];
         var pending=new List<int>();
         for(var i=0;i<files.Length;i++)
-            if(!state.Files.TryGetValue(files[i].FullName,out var weak)||!weak.TryGetTarget(out _))
-                pending.Add(i);
-        await Parallel.ForEachAsync(pending,new ParallelOptions{MaxDegreeOfParallelism=3,CancellationToken=cancellationToken},
+        {
+            // Pin shared sessions through the merge. A GC during preload must
+            // not make the next reader fall back to decoding them all again.
+            var path=files[i].FullName;
+            if(state.Files.TryGetValue(path,out var weak) && weak.TryGetTarget(out results[i]))continue;
+            if(state.LiveCheckpoints.TryGetValue(path,out var active) && active.Parser.Since<=since)continue;
+            pending.Add(i);
+        }
+        // Start the largest active sessions early. The independent files can
+        // resume while the other workers unpack the rest of the disk cache.
+        await Parallel.ForEachAsync(pending.OrderByDescending(i=>files[i].Length),new ParallelOptions{MaxDegreeOfParallelism=3,CancellationToken=cancellationToken},
             async (index,token)=>
             {
                 var file=files[index];
@@ -144,14 +153,26 @@ public sealed partial class CodexTokenUsageReader
                     var bytes=await File.ReadAllBytesAsync(path,token).ConfigureAwait(false);
                     var stored=NativeCache.Read(bytes,includeQuotaSnapshots);
                     if(stored is not null && string.Equals(stored.CodexHome,_codexHome,StringComparison.OrdinalIgnoreCase))
-                        results[index]=stored.Data;
+                    {
+                        var cached=stored.Data;
+                        results[index]=cached;
+                        if(file.Length>cached.Length && file.Length>=ResumeInterval &&
+                           !state.LiveCheckpoints.ContainsKey(file.FullName) && File.Exists(path+".resume"))
+                        {
+                            var start=cached.Since<since ? cached.Since : since;
+                            reads[index]=await ReadFileAsync(file,start,null,true,path,token).ConfigureAwait(false);
+                        }
+                    }
                 }
                 catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or InvalidOperationException
                     or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException or FormatException) { }
             }).ConfigureAwait(false);
         var ready=new Dictionary<string,CachedSession>(StringComparer.OrdinalIgnoreCase);
-        foreach(var index in pending)
+        for(var index=0;index<files.Length;index++)
+        {
             if(results[index] is {} data)ready[files[index].FullName]=data;
+            if(reads[index] is {} read)resumed[files[index].FullName]=read;
+        }
         return ready;
     }
 }
