@@ -60,7 +60,8 @@ public partial class DashboardWindow : Window, IDisposable
     private int _insightRevision;
     private int _speedRevision;
     private bool _speedsDirty=true;
-    private bool _modelsDirty=true;
+    private Func<Task>? _deferredModels;
+    private bool _modelsPrimed;
     private TaskQuotaUsage _taskQuota=new();
     private QuotaWindow? _taskQuotaWeekly;
     private IReadOnlyList<TurnOutputSpeed> _outputSpeeds=[];
@@ -254,7 +255,9 @@ public partial class DashboardWindow : Window, IDisposable
         _taskQuota=new();
         _dailyQuota=new Dictionary<DateOnly,ObservedDailyQuota>();
         _speedRevision++;
-        _speedsDirty=_modelsDirty=true;
+        _speedsDirty=true;
+        _modelsPrimed=false;
+        _deferredModels=null;
         _speedSessions=[];
         _outputSpeeds=[];
         _threads=[];
@@ -373,9 +376,11 @@ public partial class DashboardWindow : Window, IDisposable
             EnsureTaskView();
             if(_speedsDirty && !_suspended && _rawTokenUsage is not null)_=UpdateOutputSpeedsAsync(true);
         }
-        if(ReferenceEquals(tab,ForecastTab) && _modelsDirty && !_suspended && _rawTokenUsage is not null)
-            _=RefreshModelTableAsync(_currentSnapshot,_tokenUsageVisibility.ReadCutoff(),
-                System.Windows.Application.Current is not App active || active.Settings.EnablePersonalizedAnalysis,_insightRevision);
+        if(ReferenceEquals(tab,ForecastTab) && !_suspended && _deferredModels is {} prepare)
+        {
+            _deferredModels=null;
+            _=prepare();
+        }
         if(DashboardTabs.Template?.FindName("DashboardSettings",DashboardTabs) is System.Windows.Controls.Button settingsAction)settingsAction.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty,ReferenceEquals(tab,SettingsTab)?"TabSelected":"PreviewRail");
         content.BeginAnimation(OpacityProperty,null);content.RenderTransform=System.Windows.Media.Transform.Identity;
         if(tab.Template?.FindName("TabSurface",tab) is System.Windows.Controls.Border surface)
@@ -466,88 +471,90 @@ public partial class DashboardWindow : Window, IDisposable
         var usageSince = usageCutoff; // Task/project totals cover retained history; charts still filter their selected date range.
         var usageTask = initial is not null && initial.Cutoff==usageSince ? initial.Usage
             : Task.Run(() => _tokenReader.ReadAsync(usageSince,_lifetime.Token));
-        var report=await usageTask;
-        _lifetime.Token.ThrowIfCancellationRequested();
-        // Never block local history on a slow account probe or remote thread list.
-        if(_rawTokenUsage is null && (!quotaTask.IsCompleted || !threadsTask.IsCompleted))
+        var settings = System.Windows.Application.Current is App app ? app.Settings : new GuardianSettings();
+        // Titles, project grouping and the official balance are independent.
+        // Forecasts use the same rows as the display, without their task labels.
+        var inputs=UpdateInputsAsync();
+        var usage=UpdateUsageAsync();
+        await Task.WhenAll(UpdateForecastAsync(),UpdateBreakdownAsync());
+
+        async Task UpdateInputsAsync()
         {
-            ShowTodayTotal(report);
-            UsageHistory.SetData(report,[],_taskQuota,_dailyQuota);
-        }
-        var threads = await threadsTask;
-        _lifetime.Token.ThrowIfCancellationRequested();
-        var catalog = CodexSidebarCatalog.Read();
-        _=CumulativeValue.RefreshAsync(report,usageCutoff);
-        var live=(System.Windows.Application.Current?.MainWindow as MainWindow)?.ViewModel;
-        _lastLiveWorkingTasks=live?.WorkingTaskCount;_lastLiveModel=live?.CurrentModel;_lastLiveTotal=live?.TokenUsage.Total.TotalTokens??0;
-        _lastLiveResponse=live?.TokenUsage.Rows.Count>0 ? live.TokenUsage.Rows[0].ResponseId : null;
-        var usageDate = BeijingUsage.Date(DateTimeOffset.Now);
-        var unchanged = _rawTokenUsage is not null && _lastUsageDate == usageDate && (ReferenceEquals(_rawTokenUsage,report) || _rawTokenUsage.RecordedRows.SequenceEqual(report.RecordedRows)) &&
-            _threads.Count == threads.Count && _threads.SequenceEqual(threads) && _sidebarCatalog.ModifiedAt == catalog.ModifiedAt && _sidebarCatalog.ChatGptPinned.SequenceEqual(catalog.ChatGptPinned);
-        _rawTokenUsage = report;
-        _lastUsageDate = usageDate;
-        _threads = threads;
-        _sidebarCatalog = catalog;
-        if (!unchanged)
-        {
-            var (named,presentation)=await Task.Run(() =>
-            {
-                var names = threads.ToDictionary(thread => thread.Id, thread => thread.Name, StringComparer.Ordinal);
-                var usage = ApplyTaskNames(report, names);
-                return (usage,PrepareTokenPresentation(usage,threads,catalog,DateTimeOffset.Now.ToOffset(BeijingUsage.Offset)));
-            }, _lifetime.Token);
-            _tokenUsage = named;
+            var (snapshot,entries)=await LoadQuotaInputsAsync(quotaTask,usageTask,settings.HistoryRetentionDays);
             _lifetime.Token.ThrowIfCancellationRequested();
-            ApplyTokenPresentation(presentation);
+            _currentSnapshot=snapshot;
+            _quotaEntries=entries;
+            if(snapshot is not null)ApplyQuotaBuckets(snapshot);
+            else
+            {
+                StatusText.Text = Localization.Text("NoTrustedQuota");
+                OverviewCredits.Text=QuotaBalanceDisplay.Format(null);
+                QuotaItems.ItemsSource = Array.Empty<QuotaDisplayItem>();
+                BalancePlaceholder.Visibility = Visibility.Visible;
+                BalanceHint.Text = StatusText.Text;
+                ResetCreditsText.Text = "";
+            }
         }
 
-        await Task.WhenAll(quotaTask,UpdateOutputSpeedsAsync(!unchanged));
-        var result = await quotaTask;
-        _lifetime.Token.ThrowIfCancellationRequested();
-        if (result.Snapshot is not { } snapshot)
+        async Task UpdateForecastAsync()
         {
-            _currentSnapshot = null;
-            StatusText.Text = Localization.Text("NoTrustedQuota");
-            OverviewCredits.Text=QuotaBalanceDisplay.Format(null);
-            QuotaItems.ItemsSource = Array.Empty<QuotaDisplayItem>();
-            BalancePlaceholder.Visibility = Visibility.Visible;
-            BalanceHint.Text = StatusText.Text;
-            ResetCreditsText.Text = "";
-            var scope=CodexAccountScope.Current;
-            if(scope is not null and not "signed-out")
-                _quotaEntries=(await _history.ReadSinceAsync(DateTimeOffset.UtcNow.AddDays(-90),_lifetime.Token))
-                    .Where(entry=>CodexAccountScope.Belongs(entry.AccountScope,scope)).ToArray();
-            else _quotaEntries=[];
-            _quotaEntries=MergeObservations(_tokenReader.QuotaHistoryFor(scope),_quotaEntries);
+            await inputs;
+            _lifetime.Token.ThrowIfCancellationRequested();
+            await ApplyQuotaUsageInsight(_currentSnapshot,usageCutoff,settings.EnablePersonalizedAnalysis,await usageTask);
+        }
+
+        async Task UpdateBreakdownAsync()
+        {
+            await Task.WhenAll(inputs,usage);
+            _lifetime.Token.ThrowIfCancellationRequested();
             await UpdateTaskQuotaAsync();
+            _lifetime.Token.ThrowIfCancellationRequested();
             DailyQuotaRanking.SetData(_usageIndex,_taskQuota);
             ApplyHistory();
-            await UpdateQuotaTrendAsync(_quotaEntries,scope);
-
-            await ApplyQuotaUsageInsight(null, usageCutoff, true);
-            return;
+            await UpdateQuotaTrendAsync(_quotaEntries,_currentSnapshot?.AccountScope??CodexAccountScope.Current);
         }
 
-        var settings = System.Windows.Application.Current is App app ? app.Settings : new GuardianSettings();
-        await _history.AppendAsync(snapshot,_lifetime.Token);
-        var entries = (await _history.ReadSinceAsync(DateTimeOffset.UtcNow.AddDays(-settings.HistoryRetentionDays),_lifetime.Token))
-            .Where(entry=>CodexAccountScope.Belongs(entry.AccountScope,snapshot.AccountScope)).ToArray();
-        entries=MergeObservations(_tokenReader.QuotaHistoryFor(snapshot.AccountScope),entries);
-        snapshot = MainViewModel.BackfillLastKnownWindows(snapshot, entries);
-        _currentSnapshot = snapshot;
-        _quotaEntries = entries;
-        ApplyQuotaBuckets(snapshot);
-        var attribution=UpdateTaskQuotaAsync();
-        var insight=ApplyQuotaUsageInsight(snapshot, usageCutoff, settings.EnablePersonalizedAnalysis);
-        await attribution;
-        _lifetime.Token.ThrowIfCancellationRequested();
-        DailyQuotaRanking.SetData(_usageIndex,_taskQuota);
-        ApplyHistory();
-        await UpdateQuotaTrendAsync(entries,snapshot.AccountScope);
+        async Task UpdateUsageAsync()
+        {
+            var report=await usageTask;
+            _lifetime.Token.ThrowIfCancellationRequested();
+            // Never block local history on a slow account probe or remote thread list.
+            if(_rawTokenUsage is null && (!quotaTask.IsCompleted || !threadsTask.IsCompleted))
+            {
+                ShowTodayTotal(report);
+                UsageHistory.SetData(report,[],_taskQuota,_dailyQuota);
+            }
+            var threads = await threadsTask;
+            _lifetime.Token.ThrowIfCancellationRequested();
+            var catalog = CodexSidebarCatalog.Read();
+            _=CumulativeValue.RefreshAsync(report,usageCutoff);
+            var live=(System.Windows.Application.Current?.MainWindow as MainWindow)?.ViewModel;
+            _lastLiveWorkingTasks=live?.WorkingTaskCount;_lastLiveModel=live?.CurrentModel;_lastLiveTotal=live?.TokenUsage.Total.TotalTokens??0;
+            _lastLiveResponse=live?.TokenUsage.Rows.Count>0 ? live.TokenUsage.Rows[0].ResponseId : null;
+            var usageDate = BeijingUsage.Date(DateTimeOffset.Now);
+            var unchanged = _rawTokenUsage is not null && _lastUsageDate == usageDate && (ReferenceEquals(_rawTokenUsage,report) || _rawTokenUsage.RecordedRows.SequenceEqual(report.RecordedRows)) &&
+                _threads.Count == threads.Count && _threads.SequenceEqual(threads) && _sidebarCatalog.ModifiedAt == catalog.ModifiedAt && _sidebarCatalog.ChatGptPinned.SequenceEqual(catalog.ChatGptPinned);
+            _rawTokenUsage = report;
+            _lastUsageDate = usageDate;
+            _threads = threads;
+            _sidebarCatalog = catalog;
+            if (!unchanged)
+            {
+                var (named,presentation)=await Task.Run(() =>
+                {
+                    var names = threads.ToDictionary(thread => thread.Id, thread => thread.Name, StringComparer.Ordinal);
+                    var usage = ApplyTaskNames(report, names);
+                    return (usage,PrepareTokenPresentation(usage,threads,catalog,DateTimeOffset.Now.ToOffset(BeijingUsage.Offset)));
+                }, _lifetime.Token);
+                _lifetime.Token.ThrowIfCancellationRequested();
+                _tokenUsage = named;
+                ApplyTokenPresentation(presentation);
+            }
 
-        await insight;
+            await UpdateOutputSpeedsAsync(!unchanged);
+        }
 
-
+        if(_disposed || _currentSnapshot is not {} snapshot)return;
         var preferred = QuotaDisplayPolicy.Select(snapshot,"auto",DateTimeOffset.UtcNow);
         StatusText.Text = snapshot.RefreshFailed ? Localization.Pick("刷新失败 · 保留上次官方额度，请稍后刷新","Refresh failed · showing previous official quota") : preferred is null
             ? Localization.Text("NoTrustedQuota")
@@ -562,6 +569,26 @@ public partial class DashboardWindow : Window, IDisposable
             if(_disposed)FinishDisposal();
             else {DashboardRefresh.IsEnabled=true;_lastLoad=DateTimeOffset.Now;}
         }
+    }
+
+    private async Task<(QuotaSnapshot? Snapshot,QuotaHistoryEntry[] Entries)> LoadQuotaInputsAsync(
+        Task<QuotaReadResult> quotaTask,Task<TokenUsageReport> usage,int retentionDays)
+    {
+        var token=_lifetime.Token;
+        var snapshot=(await quotaTask.ConfigureAwait(false)).Snapshot;
+        var scope=snapshot is null ? CodexAccountScope.Current : snapshot.AccountScope;
+        var since=DateTimeOffset.UtcNow.AddDays(snapshot is null ? -90 : -retentionDays);
+        return await Task.Run(async () =>
+        {
+            if(snapshot is not null)await _history.AppendAsync(snapshot,token).ConfigureAwait(false);
+            var account=snapshot is null && scope is (null or "signed-out") ? Array.Empty<QuotaHistoryEntry>() :
+                (await _history.ReadSinceAsync(since,token).ConfigureAwait(false))
+                    .Where(entry=>CodexAccountScope.Belongs(entry.AccountScope,scope)).ToArray();
+            await usage.ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            var entries=MergeObservations(_tokenReader.QuotaHistoryFor(scope),account);
+            return (snapshot is null ? null : MainViewModel.BackfillLastKnownWindows(snapshot,entries),entries);
+        },token).ConfigureAwait(false);
     }
 
     // Both readers already return chronological observations. Keep session
@@ -905,21 +932,31 @@ public partial class DashboardWindow : Window, IDisposable
             rows.Count,total,models,task.ProjectKey,rows,task.InheritedRows.Count);
     }
 
-    private async Task ApplyQuotaUsageInsight(QuotaSnapshot? snapshot,DateTimeOffset usageCutoff,bool analysisEnabled)
+    private async Task ApplyQuotaUsageInsight(QuotaSnapshot? snapshot,DateTimeOffset usageCutoff,bool analysisEnabled,TokenUsageReport? raw=null)
     {
         if(_disposed)return;
         var revision=++_insightRevision;
         var now=DateTimeOffset.UtcNow;
-        var report=_tokenUsage;var entries=_quotaEntries;
+        var report=raw??_tokenUsage;var entries=_quotaEntries;
+        // First open prepares both halves concurrently. Later off-tab updates
+        // defer the expensive calibration until the user needs it again.
+        Task PrepareModels()=>RefreshModelTableAsync(snapshot,usageCutoff,analysisEnabled,revision,report,entries);
+        _deferredModels=ForecastTab.IsSelected || !_modelsPrimed ? null : PrepareModels;
+        var table=_deferredModels is null ? PrepareModels() : Task.CompletedTask;
         var service=(System.Windows.Application.Current as App)?.DailyBudget;
-        var state=analysisEnabled && service is not null
-            ? await service.GetAsync(snapshot,report,entries,_tokenReader.LatestModelSelection?.Model,_tokenReader.LatestModelSelection)
-            : null;
-        if(_disposed || revision!=_insightRevision)return;
-        ApplyTodayBudgetVisuals(state,analysisEnabled);
-        ApplyForecastVisual(state,analysisEnabled);
-        _modelsDirty=true;
-        if(ForecastTab.IsSelected)await RefreshModelTableAsync(snapshot,usageCutoff,analysisEnabled,revision);
+        DailyBudgetState? state;
+        try
+        {
+            state=analysisEnabled && service is not null
+                ? await service.GetAsync(snapshot,report,entries,_tokenReader.LatestModelSelection?.Model,_tokenReader.LatestModelSelection)
+                : null;
+            if(!_disposed && revision==_insightRevision)
+            {
+                ApplyTodayBudgetVisuals(state,analysisEnabled,report);
+                ApplyForecastVisual(state,analysisEnabled);
+            }
+        }
+        finally { await table; }
         if(_disposed || revision!=_insightRevision)return;
         WeeklyRemainingTokenValue.Text="—";
         if(state?.Output.Epoch?.StartedAt is {} start)
@@ -932,14 +969,11 @@ public partial class DashboardWindow : Window, IDisposable
     }
 
 
-    // Budget anchors are still updated during each refresh. Only the detailed
-    // per-model calibration waits until its tab can actually render the table.
-    private async Task RefreshModelTableAsync(QuotaSnapshot? snapshot,DateTimeOffset usageCutoff,bool analysisEnabled,int revision)
+    private async Task RefreshModelTableAsync(QuotaSnapshot? snapshot,DateTimeOffset usageCutoff,bool analysisEnabled,int revision,
+        TokenUsageReport report,IReadOnlyList<QuotaHistoryEntry> entries)
     {
         if(_disposed)return;
-        _modelsDirty=false;
         var now=DateTimeOffset.UtcNow;
-        var report=_tokenUsage;var entries=_quotaEntries;
         var target=snapshot?.GetTargets().FirstOrDefault(t=>t.BucketId=="codex" && t.Window.WindowMinutes==10080);
         var models=await Task.Run(()=>
         {
@@ -951,6 +985,7 @@ public partial class DashboardWindow : Window, IDisposable
             return (Projections:projections,Totals:totals,Credits:CreditBalanceRunway.Calculate(report,snapshot?.ExtraCredits,now));
         });
         if(_disposed || revision!=_insightRevision)return;
+        _modelsPrimed=true;
         ApplyModelRemaining(target,analysisEnabled,now,models.Projections,models.Totals,models.Credits);
     }
 
@@ -971,7 +1006,7 @@ public partial class DashboardWindow : Window, IDisposable
             return;
         }
         if(!enabled || target is null || target.Window.ResetsAt<=now || QuotaSnapshot.GetFreshness(target.ObservedAt,now) is DataFreshness.Expired or DataFreshness.Unavailable) return;
-        ModelRemainingRows.ItemsSource=projections.OrderByDescending(row=>row.Model==_summaryModel).ThenBy(row=>row.Tokens is null).ThenByDescending(row=>row.Tokens).Select(row=>new ModelRemainingDisplay(DisplayModel(row.Model),
+        ModelRemainingRows.ItemsSource=projections.OrderByDescending(row=>row.Model==_tokenReader.LatestModelSelection?.Model).ThenBy(row=>row.Tokens is null).ThenByDescending(row=>row.Tokens).Select(row=>new ModelRemainingDisplay(DisplayModel(row.Model),
             row.Tokens is { } count ? Localization.Text("ModelRemainingValue",NumberDisplay.Compact(count)) : "—",
             row.Tokens is null ? (ModelReason(row)??Localization.Text(row.Independent ? "ModelIndependentQuota" : "ModelMissingCalibration"))+Localization.Pick("\n近 30 日已记录 ","\nRecorded over 30 days: ")+NumberDisplay.Format(totals.GetValueOrDefault(row.Model))+Localization.Pick(" Token；官方未提供该模型的剩余 Token 数。"," tokens; no official remaining-token balance is provided for this model.") :
                 row.Tokens==0 ? Localization.Text("QuotaExhausted") : Localization.Text("ModelRemainingRange",NumberDisplay.Compact(row.Lower!.Value),NumberDisplay.Compact(row.Upper!.Value),row.Samples)+"\n"+(ModelReason(row) is {} reason ? reason+"\n" : ""))).ToArray();
@@ -1028,10 +1063,10 @@ public partial class DashboardWindow : Window, IDisposable
 
     private sealed record ForecastDayDisplay(string Date,string Remaining);
 
-    private void ApplyTodayBudgetVisuals(DailyBudgetState? state,bool analysisEnabled)
+    private void ApplyTodayBudgetVisuals(DailyBudgetState? state,bool analysisEnabled,TokenUsageReport? report=null)
     {
         var now=DateTimeOffset.UtcNow;
-        var used=state?.LocalTodayTokens??BeijingUsage.OnDate(_tokenUsage,BeijingUsage.Date(now),now).TotalTokens;
+        var used=state?.LocalTodayTokens??BeijingUsage.OnDate(report??_tokenUsage,BeijingUsage.Date(now),now).TotalTokens;
         var budget=analysisEnabled ? state?.Output.Budget : null;
         var excess=budget?.AttributionComplete==true && budget.TokensBeyondFrozenAnchor is >0;
         BudgetUsedValue.Text=NumberDisplay.Format(used);

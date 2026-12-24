@@ -133,7 +133,9 @@ public sealed class DailyBudgetService(string? anchorPath=null) : IDisposable
             return Task.FromResult<DailyBudgetState?>(null);
         }
         if(existingHistory is null || existingReport is null)MarkHistoryUsed();
-        _coordinator??=new(new JsonBudgetAnchorStore(anchorPath??GuardianDataPaths.GetFilePath("forecast-budget-anchors-v2.json")),
+        _coordinator??=new(new Lazy<JsonBudgetAnchorStore>(
+            ()=>new JsonBudgetAnchorStore(anchorPath??GuardianDataPaths.GetFilePath("forecast-budget-anchors-v2.json")),
+            LazyThreadSafetyMode.PublicationOnly),
             new DispatcherSynchronizationContext(System.Windows.Application.Current.Dispatcher),_=>{},_=>{});
         var scope=new ScopeKey(account,"codex");
         if(_scope!=scope){_scope=scope;Latest=null;_pending=null;_coordinator.ActivateScope(scope);}
@@ -173,9 +175,13 @@ public sealed class DailyBudgetService(string? anchorPath=null) : IDisposable
             using var store=new JsonlQuotaHistoryStore();
             history??=(await store.ReadSinceAsync(since,ticket.CancellationToken))
                 .Concat(_reader.QuotaHistoryFor(ticket.Scope.Account)).ToArray();
-            var visibleRows=(retained?.Rows??[]).Concat(report.Rows).Where(row=>row.Timestamp>=since && row.Timestamp<=now)
-                .DistinctBy(row=>row.ResponseId).ToArray();
-            var entries=history.Where(entry=>CodexAccountScope.Belongs(entry.AccountScope,ticket.Scope.Account) && entry.CapturedAt>=since).ToArray();
+            var (visibleRows,entries)=await Task.Run(()=>
+            {
+                var rows=(retained?.Rows??[]).Concat(report.Rows).Where(row=>row.Timestamp>=since && row.Timestamp<=now)
+                    .DistinctBy(row=>row.ResponseId).ToArray();
+                var observations=history.Where(entry=>CodexAccountScope.Belongs(entry.AccountScope,ticket.Scope.Account) && entry.CapturedAt>=since).ToArray();
+                return (rows,observations);
+            },ticket.CancellationToken);
             var selectedModel=model??selection?.Model;
             var selectionIsRecent=selection is not null && selection.At<=now && selection.At>=now.AddHours(-3);
             var selected=selectedModel is null || !selectionIsRecent || !CodexAccountScope.HasSingleAccount
