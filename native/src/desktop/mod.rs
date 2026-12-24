@@ -40,6 +40,8 @@ fn interpolate(from: f64, to: f64, elapsed: i64) -> f64 {
     to + (from - to) * (1. - (elapsed as f64 / 900.).clamp(0., 1.)).powi(3)
 }
 enum Event {
+    Started(u32),
+    LaunchFailed,
     Panel(Value),
     Closed(Option<i32>),
     Quota(quota::Readout),
@@ -70,6 +72,7 @@ struct State {
     tx: Sender<Event>,
     reader: Sender<(usize, i64)>,
     host: Option<panels::Host>,
+    warm: Option<Sender<panels::Launch>>,
     expanded: bool,
     icon_registered: bool,
     tray_tip: String,
@@ -153,6 +156,7 @@ impl State {
             next,
             since: now(),
             host: None,
+            warm: None,
             expanded: false,
             icon_registered: false,
             tray_tip: String::new(),
@@ -333,6 +337,8 @@ impl State {
     fn update(&mut self, h: HWND) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
+                Event::Started(pid) => self.started(pid),
+                Event::LaunchFailed => self.launch_failed(h),
                 Event::Panel(message) => self.panel_message(h, message),
                 Event::Closed(code) => self.panel_closed(h, code),
                 Event::Quota(_) if self.host.is_some() => self.busy = false,
