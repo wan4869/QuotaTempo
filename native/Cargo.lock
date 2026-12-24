@@ -67,7 +67,7 @@ dependencies = [
 
 [[package]]
 name = "quota-desk"
-version = "1.38.2"
+version = "1.38.3"
 dependencies = [
  "flate2",
  "serde",
