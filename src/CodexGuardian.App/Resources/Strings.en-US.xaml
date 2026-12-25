@@ -96,7 +96,6 @@
   <system:String x:Key="DailyTokenTotal">{0} tokens over 7 days</system:String>
   <system:String x:Key="DailyTokenToolTip">{0} · {1} tokens</system:String>
   <system:String x:Key="TodayShort">Today</system:String>
-  <system:String x:Key="RecommendedTodayHeading">Suggested new usage today</system:String>
   <system:String x:Key="RecommendedTodayDetail">{0} tokens used today; remaining quota is spread evenly until the {1:MM-dd HH:mm} reset.</system:String>
   <system:String x:Key="WeeklyTokenEstimateHeading">Tokens in this weekly quota</system:String>
   <system:String x:Key="TokensUsedSinceReset">{0} tokens used</system:String>
@@ -321,7 +320,6 @@
   <system:String x:Key="ChooseModelHint">Select at least one model.</system:String>
   <system:String x:Key="RecordNoData">No visible usage records in this range.</system:String>
   <system:String x:Key="SelectedRecordDay">{0:yyyy-MM-dd} · {1} tokens</system:String>
-  <system:String x:Key="BudgetDetail">Used today: {0}; suggested additional use: {1} tokens. Daily limit ≈ {2:F1}% of weekly quota, allocated by days until reset with a {3:F0}% estimation reserve.</system:String>
   <system:String x:Key="CycleEstimateDetail">Cycle {0:MM-dd HH:mm} → {1:MM-dd HH:mm}. {2}; local primary-quota models only, Spark is separate.</system:String>
   <system:String x:Key="EstimateCalibrated">Calibrated against quota movement within this cycle</system:String>
   <system:String x:Key="EstimateCycleRatio">Rough estimate from cycle tokens / quota used</system:String>
@@ -344,9 +342,6 @@
   <system:String x:Key="SignalDiscussion">Source detected reset-related discussion</system:String>
   <system:String x:Key="SignalNoMessage">Open public reset signal source</system:String>
   <system:String x:Key="SignalBudgetPolicy">Public discovery and full posts are checked every 10 minutes. Relative dates use Bay Area time with daylight saving; explicit UTC/PST/PDT takes precedence. Only applicable future automatic-reset commitments adjust the budget deadline. Reset cards do not. A commitment is not an observed account reset.</system:String>
-  <system:String x:Key="BudgetPercent">Suggested today: {0:F1}% of weekly quota</system:String>
-  <system:String x:Key="BudgetNoTokenCalibration">Not enough data to convert to tokens; using remaining quota percent and the reset deadline.</system:String>
-  <system:String x:Key="BudgetExpires">Resets at {0:MM-dd HH:mm}, even without use. If reset is today, today's cap includes all remaining allowance.</system:String>
   <system:String x:Key="SignalCommunityOnly">Community statistics only: 24h {0:F0}% · 48h {1:F0}% (not a commitment)</system:String>
   <system:String x:Key="SignalFullPostMissing">Full post unavailable; reset commitment unverified</system:String>
   <system:String x:Key="SignalLatestAvailable">Last checked {0:yyyy-MM-dd HH:mm} · Public discovery + FxTwitter full-text mirror (may lag)</system:String>
@@ -363,15 +358,7 @@
   <system:String x:Key="AnnouncementScope_astra">Astra users</system:String>
   <system:String x:Key="AnnouncementScope_free">Free accounts</system:String>
   <system:String x:Key="AnnouncementScope_all">Not restricted in post</system:String>
-  <system:String x:Key="BudgetPromiseExpires">This budget uses the announced deadline {0:yyyy-MM-dd HH:mm}. If fulfilled, unused allowance also resets. Account still reports its regular reset at {1:MM-dd HH:mm}.</system:String>
   <system:String x:Key="PromiseComesFirst">Expected to last until announced reset</system:String>
-  <system:String x:Key="HabitBudgetDetail">Based on {0} historical days, about {1} tokens/day. Projection deadline: {2:yyyy-MM-dd HH:mm}.</system:String>
-  <system:String x:Key="DailyBudgetTitle">Today's token budget</system:String>
-  <system:String x:Key="BudgetUsedLabel">Used today · current primary cycle</system:String>
-  <system:String x:Key="BudgetRemainingLabel">Remaining tokens</system:String>
-  <system:String x:Key="BudgetAwaitEstimate">Remaining recommendation will appear when quota data is available.</system:String>
-  <system:String x:Key="BudgetProgressState">{0:F1}% of today's recommended cap used</system:String>
-  <system:String x:Key="BudgetExceeded">{0} tokens above today's recommended cap</system:String>
   <system:String x:Key="AllModelsLegend">All model distribution</system:String>
   <system:String x:Key="ProjectSelectorLabel">Select project</system:String>
   <system:String x:Key="ProjectTotalLabel">Project total · tokens in 30 days</system:String>
@@ -385,7 +372,6 @@
   <system:String x:Key="SidebarProjects">Projects</system:String>
   <system:String x:Key="SidebarTasks">Tasks</system:String>
   <system:String x:Key="ObservedRestoreBoundary">Allowance returned to full. This cycle is counted from the first full observation; tokens during the unobserved reset interval cannot be assigned precisely.</system:String>
-  <system:String x:Key="BudgetPercentOnly">Percentage budget available; insufficient samples to estimate tokens.</system:String>
   <system:String x:Key="EstimatedQuotaExhausted">Estimated token balance exhausted</system:String>
   <system:String x:Key="EstimateHistorical">Estimated from the latest valid historical interval; current-cycle samples take priority when available.</system:String>
   <system:String x:Key="ForecastNow">Now · remaining quota</system:String>
@@ -543,7 +529,7 @@
   <system:String x:Key="DeskRulesNav">Rules</system:String>
   <system:String x:Key="DeskTodayLocal">Today’s tokens</system:String>
   <system:String x:Key="DeskApiLabel">API value</system:String>
-  <system:String x:Key="DeskPredictionsTitle">Budget and forecast</system:String>
+  <system:String x:Key="DeskPredictionsTitle">Quota forecast</system:String>
   <system:String x:Key="DeskAutomationTitle">Automation</system:String>
   <system:String x:Key="DeskModelsHeading">Estimated capacity by model</system:String>
   <system:String x:Key="DeskQuotaUnavailable">Weekly quota</system:String>

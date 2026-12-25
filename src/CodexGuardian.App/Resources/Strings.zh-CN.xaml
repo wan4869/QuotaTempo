@@ -96,7 +96,6 @@
   <system:String x:Key="DailyTokenTotal">7 日合计 {0} Token</system:String>
   <system:String x:Key="DailyTokenToolTip">{0} · {1} Token</system:String>
   <system:String x:Key="TodayShort">今天</system:String>
-  <system:String x:Key="RecommendedTodayHeading">今日新增建议</system:String>
   <system:String x:Key="RecommendedTodayDetail">今日已用 {0} Token；按剩余额度均匀分配至 {1:MM-dd HH:mm} 重置。</system:String>
   <system:String x:Key="WeeklyTokenEstimateHeading">本次周额度 Token</system:String>
   <system:String x:Key="TokensUsedSinceReset">已用 {0} Token</system:String>
@@ -321,7 +320,6 @@
   <system:String x:Key="ChooseModelHint">请至少勾选一个模型。</system:String>
   <system:String x:Key="RecordNoData">此范围内没有可见用量记录。</system:String>
   <system:String x:Key="SelectedRecordDay">{0:yyyy-MM-dd} · {1} Token</system:String>
-  <system:String x:Key="BudgetDetail">今日已用 {0}；建议还能用 {1} Token。今日上限约合周额度 {2:F1}%；按重置前可用天数分配，保留 {3:F0}% 估算余量。</system:String>
   <system:String x:Key="CycleEstimateDetail">周期 {0:MM-dd HH:mm} → {1:MM-dd HH:mm}。{2}；仅本机主额度模型，Spark 独立统计。</system:String>
   <system:String x:Key="EstimateCalibrated">按同周期额度变化校准</system:String>
   <system:String x:Key="EstimateCycleRatio">按本周期 Token / 已用比例粗估</system:String>
@@ -344,9 +342,6 @@
   <system:String x:Key="SignalDiscussion">来源检测到重置相关讨论</system:String>
   <system:String x:Key="SignalNoMessage">查看公开重置信号来源</system:String>
   <system:String x:Key="SignalBudgetPolicy">每 10 分钟检查公开线索与完整原帖。today/tomorrow 按发帖时的湾区日期理解，自动处理夏令时；明确写 UTC/PST/PDT 则尊重原文。只有适用且未过期的自动重置承诺用于提前分配现有预算，重置卡不计入；承诺不代表账户已重置。</system:String>
-  <system:String x:Key="BudgetPercent">今日建议 {0:F1}% 周额度</system:String>
-  <system:String x:Key="BudgetNoTokenCalibration">当前 Token 换算样本不足，先按已知剩余百分比和重置日期分配。</system:String>
-  <system:String x:Key="BudgetExpires">{0:MM-dd HH:mm} 到期重置，不使用也会重置；今日到期则建议用完本轮可用量。</system:String>
   <system:String x:Key="SignalCommunityOnly">社区统计参考：24 小时 {0:F0}% · 48 小时 {1:F0}%（不作为明确承诺）</system:String>
   <system:String x:Key="SignalFullPostMissing">未获取完整原帖，无法核实重置承诺</system:String>
   <system:String x:Key="SignalLatestAvailable">最近检查 {0:yyyy-MM-dd HH:mm} · 公开线索 + FxTwitter 全文镜像（可能延迟）</system:String>
@@ -363,15 +358,7 @@
   <system:String x:Key="AnnouncementScope_astra">Astra 用户</system:String>
   <system:String x:Key="AnnouncementScope_free">免费账户</system:String>
   <system:String x:Key="AnnouncementScope_all">原帖未限定</system:String>
-  <system:String x:Key="BudgetPromiseExpires">本次按发言承诺推算至 {0:yyyy-MM-dd HH:mm}；若按承诺执行，不使用也会自动重置。账户当前显示的常规重置仍为 {1:MM-dd HH:mm}。</system:String>
   <system:String x:Key="PromiseComesFirst">预计可用到承诺重置时间</system:String>
-  <system:String x:Key="HabitBudgetDetail">参考 {0} 个历史自然日，约 {1} Token/日；本次预算推算截止：{2:yyyy-MM-dd HH:mm}。</system:String>
-  <system:String x:Key="DailyBudgetTitle">本机今日 Token 预算</system:String>
-  <system:String x:Key="BudgetUsedLabel">本机今日已用 · 本轮主额度</system:String>
-  <system:String x:Key="BudgetRemainingLabel">剩余 Token</system:String>
-  <system:String x:Key="BudgetAwaitEstimate">等待额度数据后显示今日剩余建议。</system:String>
-  <system:String x:Key="BudgetProgressState">已使用今日建议上限的 {0:F1}%</system:String>
-  <system:String x:Key="BudgetExceeded">已超出今日建议 {0} Token</system:String>
   <system:String x:Key="AllModelsLegend">全部模型分布</system:String>
   <system:String x:Key="ProjectSelectorLabel">选择项目</system:String>
   <system:String x:Key="ProjectTotalLabel">项目合计 · 近 30 日 Token</system:String>
@@ -385,7 +372,6 @@
   <system:String x:Key="SidebarProjects">项目</system:String>
   <system:String x:Key="SidebarTasks">任务</system:String>
   <system:String x:Key="ObservedRestoreBoundary">检测到额度恢复满额，本轮从首次观测满额时计数；实际恢复可能更早，观测间隔内的 Token 无法精确拆分。</system:String>
-  <system:String x:Key="BudgetPercentOnly">已按百分比给出建议；Token 换算样本不足。</system:String>
   <system:String x:Key="EstimatedQuotaExhausted">预计可用 Token 已耗尽</system:String>
   <system:String x:Key="EstimateHistorical">参考多个历史区间，按近期模型、缓存和样本时间加权估算。</system:String>
   <system:String x:Key="ForecastNow">现在 · 剩余额度</system:String>
@@ -543,7 +529,7 @@
   <system:String x:Key="DeskRulesNav">自动化</system:String>
   <system:String x:Key="DeskTodayLocal">今日 Token</system:String>
   <system:String x:Key="DeskApiLabel">API 折算</system:String>
-  <system:String x:Key="DeskPredictionsTitle">预算与预测</system:String>
+  <system:String x:Key="DeskPredictionsTitle">额度预测</system:String>
   <system:String x:Key="DeskAutomationTitle">自动化</system:String>
   <system:String x:Key="DeskModelsHeading">各模型预计可用量</system:String>
   <system:String x:Key="DeskQuotaUnavailable">周额度</system:String>
