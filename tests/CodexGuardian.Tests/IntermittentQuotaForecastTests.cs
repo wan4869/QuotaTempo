@@ -12,6 +12,16 @@ public sealed class IntermittentQuotaForecastTests
         var input=new ForecastInput(scope,Now,[],samples,[],[]){Options=new(){UseQuotaObservationModel=true}};
         return new(input,[],samples,[],[],new("test",null,Now.AddDays(2),samples[^1],false));
     }
+    [Fact] public void WeeklyCurveDoesNotRequireDailyTokenBudget()
+    {
+        var view=Input();
+        var expected=ObservedQuotaForecast.Calculate(view);
+        var actual=ObservedQuotaForecast.Calculate(view with
+            {Input=view.Input with {Options=view.Input.Options with {CalculateDailyBudget=false}}});
+        Assert.Null(actual.Budget);
+        Assert.Equal(expected.Points.ToArray(),actual.Points.ToArray());
+        Assert.NotEmpty(actual.Points);
+    }
     [Fact] public void OneQuarterHourOfWorkDoesNotFillTheOtherThreeQuarters()
     {
         var output=ObservedQuotaForecast.Calculate(Input());
