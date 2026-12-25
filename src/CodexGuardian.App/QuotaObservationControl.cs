@@ -22,7 +22,7 @@ public sealed class QuotaObservationControl : StackPanel
         _explorer.ObservationViewportChanged+=ShowSummary;
         Children.Add(_explorer);Children.Add(_summary);Children.Add(_range);_summary.Visibility=Visibility.Collapsed;_range.Visibility=Visibility.Collapsed;
     }
-    public async Task SetSnapshotAsync(QuotaSnapshot snapshot)
+    public async Task SetSnapshotAsync(QuotaSnapshot snapshot,bool previewOnly=false)
     {
         var request=++_request;
         try
@@ -32,12 +32,17 @@ public sealed class QuotaObservationControl : StackPanel
             if(target is null){_target=null;_entries=[];_now=now;RenderHistory();return;}
             var cycleStart=target.Window.ResetsAt.AddMinutes(-target.Window.WindowMinutes);
             var start=cycleStart<now.AddDays(-7) ? cycleStart : now.AddDays(-7);
-            using var history=new JsonlQuotaHistoryStore();
-            var entries=(await history.ReadSinceAsync(start)).Where(e=>CodexAccountScope.Belongs(e.AccountScope,snapshot.AccountScope));
+            var rows=await Task.Run(async ()=>
+            {
+                using var history=new JsonlQuotaHistoryStore();
+                var entries=(await history.ReadSinceAsync(start).ConfigureAwait(false))
+                    .Where(e=>CodexAccountScope.Belongs(e.AccountScope,snapshot.AccountScope));
+                var live=new QuotaHistoryEntry(snapshot.CapturedAt,snapshot.FiveHour?.RemainingPercent,snapshot.Weekly?.RemainingPercent,
+                    snapshot.FiveHour?.ResetsAt,snapshot.Weekly?.ResetsAt,snapshot.Source,snapshot.FiveHourObservedAt,snapshot.WeeklyObservedAt,snapshot.Buckets,AccountScope:snapshot.AccountScope);
+                return (previewOnly || snapshot.RefreshFailed ? entries : entries.Append(live)).ToArray();
+            });
             if(request!=_request)return;
-            var live=new QuotaHistoryEntry(snapshot.CapturedAt,snapshot.FiveHour?.RemainingPercent,snapshot.Weekly?.RemainingPercent,
-                snapshot.FiveHour?.ResetsAt,snapshot.Weekly?.ResetsAt,snapshot.Source,snapshot.FiveHourObservedAt,snapshot.WeeklyObservedAt,snapshot.Buckets,AccountScope:snapshot.AccountScope);
-            _entries=(snapshot.RefreshFailed ? entries : entries.Append(live)).ToArray();
+            _entries=rows;
             _target=target;_now=now;
             RenderHistory();
         }

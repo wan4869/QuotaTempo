@@ -34,11 +34,8 @@ public sealed class TrayPanelWindow : Window
     private readonly Dictionary<string,TextBlock> _values=[];
     private readonly Dictionary<string,ProgressBar> _bars=[];
     private QuotaObservationControl? _historyView;
-    private DailyBudgetControl? _budgetView;
-    private string? _budgetModel;
-    private ModelSelection? _budgetSelection;
-    private DateTimeOffset _budgetReadAt;
     private DateTimeOffset _historyReadAt;
+    private bool _historyIsPreview;
     private string? _layoutKey;
     private bool? _dark;
     private TextBlock? _todayTokens;
@@ -46,7 +43,6 @@ public sealed class TrayPanelWindow : Window
     private TextBlock? _extraBalance;
     private TextBlock? _creditDrop;
     private TokenUsageReport? _tokenReport;
-    private TokenUsageReport? _budgetReport;
     private System.Windows.Interop.HwndSource? _themeSource;
     private DateOnly _tokenDate;
     public bool IsPanelLocked {get;private set;}
@@ -106,7 +102,7 @@ public sealed class TrayPanelWindow : Window
         Deactivated+=(_,_)=>{LastDeactivatedAt=DateTimeOffset.UtcNow;if(!IsPanelLocked && !_suppressDeactivation)_app.CollapseQuickPanel();};
         IsVisibleChanged+=(_,_)=>{
             if(IsVisible)return;
-            _tokenReport=_budgetReport=null;
+            _tokenReport=null;
             foreach(var badge in _drops.Values)LiveWindowFeedback.ClearDrop(badge);
         };
         Closed+=(_,_)=>{_themeSource?.RemoveHook(ThemeWindowMessage);if(_anchor is MiniQuotaWindow mini)mini.DockChanged-=Anchor_DockChanged;};
@@ -176,7 +172,7 @@ public sealed class TrayPanelWindow : Window
         if(_anchor is MiniQuotaWindow old)old.DockChanged-=Anchor_DockChanged;
         _anchor=anchor;_workArea=null;
         if(anchor is MiniQuotaWindow mini)mini.DockChanged+=Anchor_DockChanged;
-        Opacity=0;Show();RefreshView(force:true);UpdateLayout();PositionOnScreen();Opacity=forTransition?0:1;Activate();
+        Opacity=0;RefreshView(force:true);Show();UpdateLayout();PositionOnScreen();Opacity=forTransition?0:1;Activate();
     }
     private void Anchor_DockChanged(object? sender,EventArgs e)=>PositionOnScreen();
     private void PositionOnScreen()
@@ -208,6 +204,10 @@ public sealed class TrayPanelWindow : Window
         if(!force && !IsVisible) return;
         var snapshot=_monitor.ViewModel.LatestSnapshot;var settings=_app.Settings;var now=DateTimeOffset.UtcNow;
 
+        var previewOnly=snapshot is null && _app.PanelPreview is {} cached &&
+            cached.Weekly?.ResetsAt>now && (CodexGuardian.Providers.CodexAccountScope.Current is null ||
+                cached.AccountScope==CodexGuardian.Providers.CodexAccountScope.Current);
+        if(previewOnly)snapshot=_app.PanelPreview;
         foreach(var badge in _drops.Values)LiveWindowFeedback.ExpireDrop(badge,now);
         if(_creditDrop is not null)LiveWindowFeedback.ExpireDrop(_creditDrop,now);
         var preview=_monitor.ViewModel.HasLiveUsage ? null : _app.StartupWidget;
@@ -220,14 +220,15 @@ public sealed class TrayPanelWindow : Window
         }
         _updated.Text=snapshot is null ? Localization.Pick("正在读取额度…","Loading quota…") : Localization.Pick($"更新于 {snapshot.CapturedAt.ToOffset(BeijingUsage.Offset):MM-dd HH:mm:ss}",$"Updated {snapshot.CapturedAt.ToOffset(BeijingUsage.Offset):MM-dd HH:mm:ss}")+
             (snapshot.RefreshFailed ? Localization.Pick(" · 刷新失败，保留上次结果"," · Refresh failed; showing previous data") : QuotaSnapshot.GetFreshness(snapshot.CapturedAt,now)!=DataFreshness.Fresh ? Localization.Pick(" · 数据已过期"," · Out of date") : "");
+        _updated.Visibility=previewOnly ? Visibility.Visible : Visibility.Collapsed;
+        if(previewOnly)_updated.Text=Localization.Pick($"额度记录 {snapshot!.CapturedAt.ToOffset(BeijingUsage.Offset):MM-dd HH:mm} · 正在刷新",
+            $"Saved {snapshot!.CapturedAt.ToOffset(BeijingUsage.Offset):MM-dd HH:mm} · Updating");
         var key=snapshot is null ? "none" : snapshot.AccountScope+":"+QuotaDisplayPolicy.IsPro(snapshot)+":"+string.Join(";",QuotaDisplayPolicy.Targets(snapshot).Select(t=>$"{t.BucketId}:{t.Window.WindowMinutes}"))+":"+snapshot.ResetCreditsAvailable+":"+string.Join(";",snapshot.ResetCredits.Select(c=>$"{c.Id}:{c.Status}:{c.ExpiresAt}"));
         if(key!=_layoutKey || settings!=_renderedSettings)
         {
             _layoutKey=key;_renderedSettings=settings;
             SetAppearance();BuildSections(snapshot);
         }
-        if(snapshot is not null && _monitor.ViewModel.HasLiveUsage && _budgetView is not null && (force || _budgetReport!=_monitor.ViewModel.TokenUsage || _budgetModel!=_monitor.ViewModel.CurrentModel || _budgetSelection!=_monitor.ViewModel.CurrentSelection || now-_budgetReadAt>=TimeSpan.FromSeconds(30)))
-        {_budgetReadAt=now;_budgetReport=_monitor.ViewModel.TokenUsage;_budgetModel=_monitor.ViewModel.CurrentModel;_budgetSelection=_monitor.ViewModel.CurrentSelection;_= _budgetView.RefreshAsync(snapshot,_app.DailyBudget,settings.EnablePersonalizedAnalysis,_budgetReport,_budgetModel,_budgetSelection);}
         UpdateTaskSummary(preview?.Tasks??_monitor.ViewModel.ActiveConversations.Take(3).Select(t=>
             new App.TaskPreview(t.Key,t.Title,t.Session.StartedAt.ToUnixTimeMilliseconds(),t.Tokens,t.CacheHitPercent,t.OutputRate(now))).ToArray(),now);
         var previousSnapshot=_rendered;_rendered=snapshot;
@@ -236,8 +237,13 @@ public sealed class TrayPanelWindow : Window
             previousSnapshot?.ExtraCredits?.Balance is {} oldCredits && snapshot?.ExtraCredits?.Balance is {} balance && balance<oldCredits &&
             snapshot.ExtraCreditsObservedAt is {} creditAt && now-creditAt<TimeSpan.FromSeconds(10) && IsVisible)
             LiveWindowFeedback.DropCredits(_creditDrop,oldCredits,balance,settings.ReduceMotion);
-        if(snapshot is not null && _historyView is not null && (force || now-_historyReadAt>=TimeSpan.FromMinutes(1)))
-        {_historyReadAt=now;_= _historyView.SetSnapshotAsync(snapshot);}
+        if(snapshot is not null && _historyView is not null &&
+           (force || previewOnly!=_historyIsPreview || now-_historyReadAt>=TimeSpan.FromMinutes(1)))
+        {
+            _historyReadAt=now;
+            _historyIsPreview=previewOnly;
+            _= _historyView.SetSnapshotAsync(snapshot,previewOnly);
+        }
         var report=_monitor.ViewModel.TokenUsage;var date=BeijingUsage.Date(now);
         if(_todayTokens is not null && (force || _tokenReport!=report || _tokenDate!=date))
         {_tokenReport=_monitor.ViewModel.HasTokenUsage ? report : null;_tokenDate=date;UpdateTodayUsage(report,now);}
@@ -303,7 +309,7 @@ public sealed class TrayPanelWindow : Window
     private void BuildSections(QuotaSnapshot? snapshot)
     {
 
-        _sections.Children.Clear();_countdowns.Clear();_pacing.Clear();_values.Clear();_bars.Clear();_drops.Clear();_historyView=null;_budgetView=null;_extraBalance=null;_creditDrop=null;_todayTokens=null;_todayCost=null;
+        _sections.Children.Clear();_countdowns.Clear();_pacing.Clear();_values.Clear();_bars.Clear();_drops.Clear();_historyView=null;_extraBalance=null;_creditDrop=null;_todayTokens=null;_todayCost=null;
         if(snapshot is null)
         {
             if(!(_app.Settings.HiddenTraySections??[]).Contains("tokens") && !(_app.Settings.HiddenTraySections??[]).Contains("budget"))
@@ -355,17 +361,20 @@ public sealed class TrayPanelWindow : Window
                 }
                 resetDetails.ToolTip=Localization.Pick("重置卡需主动使用，不计入自动重置预测。","Reset credits require manual use and are excluded from automatic reset forecasts.");
             }
-            if(name=="budget")
+            if(name=="tokens")
             {
-                var budgetRow=new Grid();budgetRow.ColumnDefinitions.Add(new(){Width=new GridLength(1.1,GridUnitType.Star)});budgetRow.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
-                _budgetView=new DailyBudgetControl();var budgetSide=new Border{Child=_budgetView,BorderThickness=new Thickness(1,0,0,0),Padding=new Thickness(12,0,0,0),Margin=new Thickness(12,0,0,0)};budgetSide.SetResourceReference(Border.BorderBrushProperty,"GlassLine");Grid.SetColumn(budgetSide,1);budgetRow.Children.Add(budgetSide);_budgetReadAt=DateTimeOffset.MinValue;
-                if(!(_app.Settings.HiddenTraySections??[]).Contains("tokens"))
-                {
-                    var today=new StackPanel();today.Children.Add(Text("本机今日 Token",12));_todayTokens=Text("",24);_todayTokens.FontWeight=FontWeights.SemiBold;_todayTokens.TextWrapping=TextWrapping.NoWrap;
-                    today.Children.Add(new Viewbox{Child=_todayTokens,Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,HorizontalAlignment=System.Windows.HorizontalAlignment.Left,MaxHeight=30,Margin=new Thickness(0,9,0,0)});
-                    _todayCost=Text("",11);_todayCost.Foreground=_muted;_todayCost.Margin=new Thickness(0,7,0,0);today.Children.Add(_todayCost);budgetRow.Children.Add(today);UpdateTodayUsage(_monitor.ViewModel.TokenUsage,DateTimeOffset.UtcNow);
-                }
-                block.Children.Add(budgetRow);
+                if((_app.Settings.HiddenTraySections??[]).Contains("budget"))continue;
+                block.Children.Add(Text(Localization.Pick("本机今日 Token","Local tokens today"),12));
+                _todayTokens=Text("",24);
+                _todayTokens.FontWeight=FontWeights.SemiBold;
+                _todayTokens.TextWrapping=TextWrapping.NoWrap;
+                block.Children.Add(new Viewbox{Child=_todayTokens,Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,
+                    HorizontalAlignment=System.Windows.HorizontalAlignment.Left,MaxHeight=30,Margin=new Thickness(0,9,0,0)});
+                _todayCost=Text("",11);
+                _todayCost.Foreground=_muted;
+                _todayCost.Margin=new Thickness(0,7,0,0);
+                block.Children.Add(_todayCost);
+                UpdateTodayUsage(_monitor.ViewModel.TokenUsage,DateTimeOffset.UtcNow);
             }
             if(name=="history")
             {_historyView=new QuotaObservationControl(showTitle:false);block.Children.Add(_historyView);_historyReadAt=DateTimeOffset.MinValue;}

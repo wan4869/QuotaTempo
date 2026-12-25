@@ -21,28 +21,6 @@ public sealed record DailyBudgetState(ForecastPublication Publication,long Local
 public sealed class DailyBudgetService(string? anchorPath=null) : IDisposable
 {
     private readonly CodexTokenUsageReader _reader=new();
-    private Task<TokenUsageReport>? _preloaded;
-    private DateTimeOffset _preloadedSince;
-
-    internal void PreloadHistory()
-    {
-        if(_pending is not null)return;
-        var since=BeijingClock.Midnight(DateTimeOffset.UtcNow).AddDays(-28);
-        var cutoff=new TokenUsageVisibilityStore().ReadCutoff();
-        _preloadedSince=cutoff>since ? cutoff : since;
-        _preloaded=Task.Run(()=>_reader.ReadAsync(_preloadedSince));
-        MarkHistoryUsed();
-    }
-
-    private Task<TokenUsageReport> ReadBudgetHistory(DateTimeOffset since,CancellationToken token)
-    {
-        var pending=_preloaded;
-        _preloaded=null;
-        return pending is not null && since==_preloadedSince
-            ? pending.WaitAsync(token)
-            : Task.Run(()=>_reader.ReadAsync(since,token),token);
-    }
-
     private System.Windows.Threading.DispatcherTimer? _releaseTimer;
     private ForecastCoordinator? _coordinator;
     private ScopeKey? _scope;
@@ -60,7 +38,7 @@ public sealed class DailyBudgetService(string? anchorPath=null) : IDisposable
     private TokenUsageReport? _receiptReport;
     private Task<ReceiptQuotaUsage?>? _receiptPending;
 
-    // The receipt and quick panel use 28 days of records. Only keep this second
+    // Receipts use 28 days of records. Only keep this second
     // reader warm for a burst of requests, independently of the live monitor.
     private void MarkHistoryUsed()
     {
@@ -78,7 +56,6 @@ public sealed class DailyBudgetService(string? anchorPath=null) : IDisposable
         if(_pending is {IsCompleted:false} || _receiptPending is {IsCompleted:false})return;
         _releaseTimer?.Stop();
         var hadHistory=_reader.QuotaSnapshots.Count>0 || _receiptPending is not null;
-        _preloaded=null;
         _receiptSnapshot=null;
         _receiptReport=null;
         _receiptPending=null;
@@ -167,17 +144,14 @@ public sealed class DailyBudgetService(string? anchorPath=null) : IDisposable
         try
         {
             var since=BeijingClock.Midnight(now).AddDays(-28);if(cutoff>since)since=cutoff;
-            // The compact panel supplies only its live report. Load the same
-            // retained activity and session quota observations used by the dashboard.
-            var retained=history is null ? await ReadBudgetHistory(since,ticket.CancellationToken) : null;
-            report??=retained??await _reader.ReadAsync(since,ticket.CancellationToken);
+            report??=await _reader.ReadAsync(since,ticket.CancellationToken);
             selection??=_reader.LatestModelSelection;
             using var store=new JsonlQuotaHistoryStore();
             history??=(await store.ReadSinceAsync(since,ticket.CancellationToken))
                 .Concat(_reader.QuotaHistoryFor(ticket.Scope.Account)).ToArray();
             var (visibleRows,entries)=await Task.Run(()=>
             {
-                var rows=(retained?.Rows??[]).Concat(report.Rows).Where(row=>row.Timestamp>=since && row.Timestamp<=now)
+                var rows=report.Rows.Where(row=>row.Timestamp>=since && row.Timestamp<=now)
                     .DistinctBy(row=>row.ResponseId).ToArray();
                 var observations=history.Where(entry=>CodexAccountScope.Belongs(entry.AccountScope,ticket.Scope.Account) && entry.CapturedAt>=since).ToArray();
                 return (rows,observations);
@@ -199,30 +173,15 @@ public sealed class DailyBudgetService(string? anchorPath=null) : IDisposable
                     !row.Model.Contains("spark",StringComparison.OrdinalIgnoreCase))
                     .Select(row=>new LocalModelHint(row.Timestamp,row.Model)).ToArray()
                 : [];
-            var update=await _coordinator!.RefreshAsync(ticket,input with {LocalModels=localModels,Options=input.Options with {UseQuotaObservationModel=true}},
+            var update=await _coordinator!.RefreshAsync(ticket,input with {LocalModels=localModels,Options=input.Options with {UseQuotaObservationModel=true,CalculateDailyBudget=false}},
                 new(ticket.Scope,revision,revision,revision,revision,revision,revision,revision,now),ticket.CancellationToken);
             if(update.Status==ForecastUpdateStatus.Failed)throw update.Error!;
             if(update.Publication is not {} publication)return null;
             var recorded=visibleRows.Where(row=>BeijingUsage.Date(row.Timestamp)==BeijingUsage.Date(now)).Sum(row=>row.Usage.TotalTokens);
             var output=publication.Output;
-            if(output.Budget is {} budget)
-            {
-                var service=selection is not null && selection.Model==selectedModel ? selection.ServiceTier : null;
-                var rate=localEstimates ? await Task.Run(()=>ObservedTokenBudget.Estimate(visibleRows,entries,selectedModel,service,now),ticket.CancellationToken) : null;
-                var tokens=budget.RecommendedAdditionalPoints is {} allowance
-                    ? allowance==0 ? 0L : rate is {} conversion ? (long?)Math.Floor(allowance*conversion.TokensPerPoint) : null : null;
-                var explanation=rate is {} mapped
-                    ? Localization.Pick($"按 {mapped.Model} / {mapped.Service} 和近期缓存、输出构成换算；{mapped.RecordedCalls} 条本机记录参与额度分摊。这是 Token 估算，不是官方固定 Token 余额。",
-                        $"Token estimate for {mapped.Model} / {mapped.Service}, using recent cache/output mix and {mapped.RecordedCalls} allocated local records; not an official fixed Token balance.")+
-                        (mapped.UsesSharedWorkload ? " 当前模型尚无完整调用，按最近已记录任务的缓存／输出构成进行情景换算。" : "")
-                    : Localization.Pick("当前模型的 Token 换算暂缺匹配记录；不会用周额度百分比替换 Token 数。",
-                        "Matched records for this model's Token conversion are unavailable; quota percentage does not replace Token counts.");
-                output=output with {Budget=budget with {RecommendedAdditionalTokens=tokens,RecordedTodayTokens=recorded,
-                    TotalWithAdditionalTokens=tokens is {} extra ? recorded+extra : null,Explanation=explanation},Notes=output.Notes.Append(explanation).ToArray()};
-            }
             var notes=output.Notes.Concat(adapted.Notes).Append(Localization.Pick(
-                "本机近期活动和模型用于比较历史时段；额度仍以同账号官方余额为准。今日建议按当前模型和服务模式换算 Token。",
-                "Recent local activity and models inform the historical comparison. The forecast starts from official same-account balances. The daily suggestion is converted to Token for the current model and service.")).Distinct().ToArray();
+                "本机近期活动和模型用于比较历史时段；额度仍以同账号官方余额为准。",
+                "Recent local activity and models inform the historical comparison. The forecast starts from official same-account balances.")).Distinct().ToArray();
             output=output with {Notes=notes};
             publication=publication with {Output=output,Panel=ForecastPresenter.Present(output,recorded,publication.Panel.BudgetBlocked)};
             var state=new DailyBudgetState(publication,recorded);

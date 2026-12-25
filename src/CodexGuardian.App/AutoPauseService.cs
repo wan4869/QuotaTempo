@@ -13,6 +13,14 @@ public sealed class AutoPauseService : IDisposable
     internal QuotaSnapshot? Previous=>_decision.Previous;
     internal QuotaSnapshot? RestoreObservation(AutoPauseRules rules,string? observation)
     {
+        var snapshot=ParseObservation(observation);
+        if(snapshot is null)return null;
+        _decision.RestoreObservation(snapshot,rules,Environment.GetEnvironmentVariable("QT_LOW")=="1");
+        return snapshot.Freshness==DataFreshness.Fresh ? snapshot : null;
+    }
+
+    internal static QuotaSnapshot? ParseObservation(string? observation)
+    {
         try
         {
             if(string.IsNullOrEmpty(observation))return null;
@@ -28,8 +36,7 @@ public sealed class AutoPauseService : IDisposable
                 entry.Buckets?.FirstOrDefault(b=>b.Id=="codex")?.PlanType,entry.FiveHourCapturedAt,entry.WeeklyCapturedAt)
                 {AccountScope=entry.AccountScope,Buckets=entry.Buckets??[],ResetCreditsAvailable=entry.ResetCreditsAvailable,
                 ExtraCredits=entry.ExtraCredits,ExtraCreditsObservedAt=entry.ExtraCreditsObservedAt};
-            _decision.RestoreObservation(snapshot,rules,Environment.GetEnvironmentVariable("QT_LOW")=="1");
-            return freshness==DataFreshness.Fresh ? snapshot : null;
+            return snapshot;
         }
         catch(Exception ex) when(ex is System.Text.Json.JsonException or IOException or NotSupportedException){return null;}
     }

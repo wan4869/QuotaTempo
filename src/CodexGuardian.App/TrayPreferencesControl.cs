@@ -29,8 +29,8 @@ public sealed class TrayPreferencesControl : StackPanel
         _settings=WidgetContent;
         foreach(var name in _order)
         {
-            var check=new CheckBox {Content=name switch {"quota"=>Localization.Pick("显示额度与重置","Show quota and reset"), "budget"=>Localization.Pick("显示今日预算","Show today’s budget"),_=>Localization.Pick("显示周期记录","Show cycle history")},IsChecked=!(Settings.HiddenTraySections??[]).Contains(name),Margin=new Thickness(0)};
-            check.Click+=(_,_)=>{var hidden=(Settings.HiddenTraySections??[]).ToHashSet();if(check.IsChecked==true)hidden.Remove(name);else hidden.Add(name);SetSettings(Settings with {HiddenTraySections=hidden.ToArray()});};_settings.Children.Add(check);
+            var check=new CheckBox {Content=name switch {"quota"=>Localization.Pick("显示额度与重置","Show quota and reset"), "tokens"=>Localization.Pick("显示本机今日 Token","Show local tokens today"),_=>Localization.Pick("显示周期记录","Show cycle history")},IsChecked=!(Settings.HiddenTraySections??[]).Contains(name) && (name!="tokens" || !(Settings.HiddenTraySections??[]).Contains("budget")),Margin=new Thickness(0)};
+            check.Click+=(_,_)=>{var hidden=(Settings.HiddenTraySections??[]).ToHashSet();if(name=="tokens")hidden.Remove("budget");if(check.IsChecked==true)hidden.Remove(name);else hidden.Add(name);SetSettings(Settings with {HiddenTraySections=hidden.ToArray()});};_settings.Children.Add(check);
         }
         foreach(var target in QuotaDisplayPolicy.Targets(_snapshot))
         {
