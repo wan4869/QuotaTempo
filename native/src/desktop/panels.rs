@@ -6,8 +6,8 @@ use std::{
     process::Stdio,
 };
 
-// A short hover may load the runtime, but no account, log or setting is
-// read by the host before an actual command arrives on this private pipe.
+// A short hover may prepare the hidden controls. Only a real command
+// supplies the live snapshot and starts monitoring.
 pub(super) struct Launch {
     snapshot: Value,
     commands: Receiver<String>,
@@ -131,10 +131,9 @@ impl State {
         });
         self.slide = None;
         self.spinning = None;
-        if mode != "prepare" {
-            self.pressed = 0;
-            self.hover = 0;
-        }
+        self.pressed = 0;
+        self.hover = 0;
+        self.near_controls = false;
         self.drag = None;
         unsafe {
             KillTimer(h, 2);
@@ -166,6 +165,7 @@ impl State {
     }
     pub(super) fn start_runtime(&self, h: HWND) -> Sender<Launch> {
         let (sender, rx) = mpsc::channel::<Launch>();
+        let since = self.since;
         let target = h as usize;
         let tx = self.tx.clone();
         // Never call CreateProcess from the window thread. Even the mouse-up
@@ -176,6 +176,7 @@ impl State {
                     .creation_flags(CREATE_NO_WINDOW)
                     .arg("--ui-host")
                     .env("QT_PANEL", "standby")
+                    .env("QT_SINCE", since.to_string())
                     .env_remove("QT_EXIT")
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
@@ -183,7 +184,7 @@ impl State {
             });
             let Ok(Launch { snapshot, commands }) = rx.recv() else {
                 // Expired hover or widget exit: close stdin so startup exits
-                // before creating a window or acquiring the application mutex.
+                // without showing a window or starting monitoring.
                 if let Ok(mut child) = child {
                     let _ = child.wait();
                 }
@@ -334,7 +335,7 @@ mod tests {
         };
         host.send("quick", "quick:310,42".into());
         host.send("quick", "quick:310,42".into());
-        host.acknowledge(None); // The prepare message is not a quick acknowledgement.
+        host.acknowledge(None); // An unsolicited state update is not a quick acknowledgement.
         assert!(host.opening_quick());
         assert_eq!(commands.try_recv().unwrap(), "quick:310,42");
         assert!(commands.try_recv().is_err());
