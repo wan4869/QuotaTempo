@@ -54,8 +54,12 @@ public sealed class CodexHybridQuotaProvider : IQuotaProvider
     public void ResumeVerifiedObservation(QuotaSnapshot snapshot)
     {
         var age=_timeProvider.GetUtcNow()-snapshot.CapturedAt;
-        if(snapshot.RefreshFailed || age<TimeSpan.Zero || age>=TimeSpan.FromSeconds(60) ||
-            !CodexAccountScope.ResumeSingleAccount(snapshot.AccountScope))return;
+        if(snapshot.RefreshFailed || age<TimeSpan.Zero ||
+           snapshot.GetWeeklyFreshness(_timeProvider.GetUtcNow())!=DataFreshness.Fresh ||
+           !CodexAccountScope.ResumeSingleAccount(snapshot.AccountScope))return;
+        // The widget may be midway through the next probe. A verified single
+        // profile can show the existing reading, but must still refresh on time.
+        if(age>=TimeSpan.FromSeconds(60))return;
         _accountScope=snapshot.AccountScope;
         _lastActiveSnapshot=snapshot;
         _lastProbeAt=snapshot.CapturedAt;

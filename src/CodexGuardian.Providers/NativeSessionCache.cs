@@ -149,18 +149,29 @@ public sealed partial class CodexTokenUsageReader
                 try
                 {
                     var cache=new FileInfo(path);
-                    if(!cache.Exists || cache.Length>8*1024*1024)return;
+                    if(!cache.Exists)
+                    {
+                        // New logs accumulated while only the widget was running.
+                        // Parse them on these same bounded workers, not one by one
+                        // in the merge. Short, finished logs need no live parser.
+                        if(!state.LiveCheckpoints.ContainsKey(file.FullName) && file.Length>0)
+                            reads[index]=await ReadFileAsync(file,since,null,
+                                file.LastWriteTimeUtc>=DateTime.UtcNow-LiveCheckpointRetention,path,token).ConfigureAwait(false);
+                        return;
+                    }
+                    if(cache.Length>8*1024*1024)return;
                     var bytes=await File.ReadAllBytesAsync(path,token).ConfigureAwait(false);
                     var stored=NativeCache.Read(bytes,includeQuotaSnapshots);
                     if(stored is not null && string.Equals(stored.CodexHome,_codexHome,StringComparison.OrdinalIgnoreCase))
                     {
                         var cached=stored.Data;
                         results[index]=cached;
-                        if(file.Length>cached.Length && file.Length>=ResumeInterval &&
-                           !state.LiveCheckpoints.ContainsKey(file.FullName) && File.Exists(path+".resume"))
+                        if(!state.LiveCheckpoints.ContainsKey(file.FullName) &&
+                           (file.Length!=cached.Length || file.LastWriteTimeUtc!=cached.Modified || cached.Since>since))
                         {
                             var start=cached.Since<since ? cached.Since : since;
-                            reads[index]=await ReadFileAsync(file,start,null,true,path,token).ConfigureAwait(false);
+                            var track=file.Length>cached.Length || file.LastWriteTimeUtc>=DateTime.UtcNow-LiveCheckpointRetention;
+                            reads[index]=await ReadFileAsync(file,start,null,track,path,token).ConfigureAwait(false);
                         }
                     }
                 }

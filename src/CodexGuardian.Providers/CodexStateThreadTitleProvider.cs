@@ -95,12 +95,22 @@ internal static partial class CodexStateThreadTitleProvider
         lock(HistoryBases)
         {
             if(HistoryBases.TryGetValue(path,out var known))return known;
-            var actual=File.Exists(path) ? path : path+".zst";
-            if(!File.Exists(actual))return null;
-            using var stream=new FileStream(actual,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
-            using var decompressed=actual.EndsWith(".zst",StringComparison.OrdinalIgnoreCase) ? new ZstdSharp.DecompressionStream(stream,leaveOpen:true) : null;
-            using var reader=new StreamReader(decompressed is null ? stream : decompressed);
-            var result=ParseHistoryBase(reader.ReadLine()!);HistoryBases[path]=result;return result;
+            // A fork can be moved to the archive while we read its first
+            // line. Retry this one later, without losing the whole sidebar.
+            try
+            {
+                var actual=File.Exists(path) ? path : path+".zst";
+                if(!File.Exists(actual))return null;
+                using var stream=new FileStream(actual,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+                using var decompressed=actual.EndsWith(".zst",StringComparison.OrdinalIgnoreCase) ? new ZstdSharp.DecompressionStream(stream,leaveOpen:true) : null;
+                using var reader=new StreamReader(decompressed is null ? stream : decompressed);
+                if(reader.ReadLine() is not {Length:>0} line)return null;
+                var result=ParseHistoryBase(line);
+                HistoryBases[path]=result;
+                return result;
+            }
+            catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException
+                or InvalidOperationException or KeyNotFoundException or FormatException or ZstdSharp.ZstdException){return null;}
         }
     }
     internal static ThreadHistoryBase? ParseHistoryBase(string line)

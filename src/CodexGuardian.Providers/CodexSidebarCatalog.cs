@@ -10,9 +10,12 @@ public sealed class CodexSidebarCatalog
     private static readonly object ReadLock = new();
     private static CatalogRead? _lastRead;
     private sealed record CatalogRead(string Path, string? AccountId, DateTime ModifiedAt, long Length, CodexSidebarCatalog Catalog);
-    private const int SharingViolation = unchecked((int)0x80070020);
-
-    public IReadOnlyList<CodexSavedProject> Projects { get; private init; } = [];
+    private sealed record ProjectLabel(string Id,string Name);
+    private static (string Home,CodexSavedProject[] Projects)? _latest;
+    private bool _migrated;
+    private bool _modern;
+    public bool UsingSavedProjects {get;private set;}
+    public IReadOnlyList<CodexSavedProject> Projects { get; private set; } = [];
     public DateTime ModifiedAt { get; private init; }
     public IReadOnlyList<string> PinnedThreadIds { get; private init; } = [];
     public bool HasPinnedState { get; private init; }
@@ -22,43 +25,99 @@ public sealed class CodexSidebarCatalog
     private readonly Dictionary<string, string> _projectAliases = new(StringComparer.Ordinal);
     private readonly HashSet<string> _projectless = new(StringComparer.Ordinal);
 
-    public static CodexSidebarCatalog Read() => Read(CodexStateThreadTitleProvider.ResolveCodexHome());
-
-    internal static CodexSidebarCatalog Read(string home)
+    public static CodexSidebarCatalog Read()
     {
-        var file = new FileInfo(Path.Combine(home, ".codex-global-state.json"));
-        if (!file.Exists) return new();
-        var authPath=Path.Combine(home,"auth.json");
-        string? accountId=null;
-        if(File.Exists(authPath))
+        var home=CodexStateThreadTitleProvider.ResolveCodexHome();
+        return Read(home,PanelCache.FileFor(home,"project-list"));
+    }
+
+    internal static CodexSidebarCatalog Read(string home,string? cachePath=null)
+    {
+        lock(ReadLock)
         {
-            using var auth=JsonDocument.Parse(ReadSharedText(authPath));
-            if(auth.RootElement.TryGetProperty("tokens",out var tokens) && tokens.ValueKind==JsonValueKind.Object &&
-                tokens.TryGetProperty("account_id",out var id) && id.ValueKind==JsonValueKind.String)accountId=id.GetString();
+            var legacy=ReadSettings(home);
+            var projects=CodexStateThreadTitleProvider.ReadProjects(home);
+            var previous=_latest is {} last && last.Home==home ? last.Projects : null;
+            // Before migration a legacy workspace may have an unused empty
+            // projects table. Once migrated, even zero rows supersede JSON.
+            if(projects is not null && (projects.Length>0 || legacy._migrated || previous is not null ||
+                legacy.Projects.Count==0 || File.Exists(cachePath)))
+            {
+                if(previous is null || !SameProjects(previous,projects))
+                {
+                    _latest=(home,projects);
+                    if(cachePath is not null)
+                        PanelCache.Write(cachePath,projects.Select(x=>new ProjectLabel(x.Id,x.Name)).ToArray());
+                }
+                return legacy.WithProjects(projects,false);
+            }
+            if(previous is not null)return legacy.WithProjects(previous,true);
+            if(cachePath is not null && PanelCache.Read<ProjectLabel[]>(cachePath) is {} labels &&
+               labels.Select(x=>x?.Id).Distinct(StringComparer.Ordinal).Count()==labels.Length &&
+               labels.All(x=>x is not null && !string.IsNullOrWhiteSpace(x.Id) && !string.IsNullOrWhiteSpace(x.Name)))
+                return legacy.WithProjects(labels.Select(x=>new CodexSavedProject(x.Id,x.Name,[])).ToArray(),true);
+            return legacy._migrated ? legacy.WithProjects([],true) : legacy;
         }
-        lock (ReadLock)
+    }
+
+    private CodexSidebarCatalog WithProjects(CodexSavedProject[] projects,bool cached)
+    {
+        // Settings dictionaries are immutable after parsing. Never mutate
+        // the previously published catalog when SQLite changes by itself.
+        var result=(CodexSidebarCatalog)MemberwiseClone();
+        result.Projects=projects;
+        result._modern=true;
+        result.UsingSavedProjects=cached;
+        return result;
+    }
+
+    private static bool SameProjects(IReadOnlyList<CodexSavedProject> left,IReadOnlyList<CodexSavedProject> right) =>
+        left.Count==right.Count && left.Zip(right).All(pair=>pair.First.Id==pair.Second.Id &&
+            pair.First.Name==pair.Second.Name && pair.First.RootPaths.SequenceEqual(pair.Second.RootPaths));
+
+    public bool Matches(CodexSidebarCatalog other) =>
+        ReferenceEquals(this,other) || (_modern==other._modern && UsingSavedProjects==other.UsingSavedProjects &&
+        SameProjects(Projects,other.Projects) && (ReferenceEquals(_assignments,other._assignments) ||
+        (PinnedThreadIds.SequenceEqual(other.PinnedThreadIds) && ChatGptPinned.SequenceEqual(other.ChatGptPinned) &&
+         _projectless.SetEquals(other._projectless) && SameMap(_assignments,other._assignments) &&
+         SameMap(_projectAliases,other._projectAliases) && SameMap(_rootHints,other._rootHints))));
+
+    private static bool SameMap(Dictionary<string,string> a,Dictionary<string,string> b)=>
+        a.Count==b.Count && a.All(x=>b.TryGetValue(x.Key,out var value) && value==x.Value);
+
+    internal static CodexSidebarCatalog ReadSettings(string home)
+    {
+        lock(ReadLock)
         {
-            var previous = _lastRead is { } cached && cached.Path == file.FullName && cached.AccountId == accountId
-                ? cached : null;
-            if (previous is not null && previous.ModifiedAt == file.LastWriteTimeUtc && previous.Length == file.Length)
-                return previous.Catalog;
+            var file=new FileInfo(Path.Combine(home,".codex-global-state.json"));
+            var previous=_lastRead is {} cached && cached.Path==file.FullName ? cached : null;
             try
             {
-                var catalog = Parse(ReadSharedText(file.FullName), file.LastWriteTimeUtc, accountId);
-                _lastRead = new(file.FullName, accountId, file.LastWriteTimeUtc, file.Length, catalog);
+                var authPath=Path.Combine(home,"auth.json");
+                string? accountId=null;
+                if(File.Exists(authPath))
+                {
+                    using var auth=JsonDocument.Parse(ReadSharedText(authPath));
+                    if(auth.RootElement.TryGetProperty("tokens",out var tokens) && tokens.ValueKind==JsonValueKind.Object &&
+                        tokens.TryGetProperty("account_id",out var id) && id.ValueKind==JsonValueKind.String)accountId=id.GetString();
+                }
+                if(previous?.AccountId!=accountId)previous=null;
+                if(!file.Exists)return previous?.Catalog ?? new();
+                if(previous is not null && previous.ModifiedAt==file.LastWriteTimeUtc && previous.Length==file.Length)
+                    return previous.Catalog;
+                var catalog=Parse(ReadSharedText(file.FullName),file.LastWriteTimeUtc,accountId);
+                _lastRead=new(file.FullName,accountId,file.LastWriteTimeUtc,file.Length,catalog);
                 return catalog;
             }
-            catch (IOException error) when (error.HResult == SharingViolation || error is FileNotFoundException)
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException)
             {
-                return previous?.Catalog ?? new();
-            }
-            catch (JsonException)
-            {
-                // The Codex writer can leave an incomplete snapshot while it is replacing the file.
                 return previous?.Catalog ?? new();
             }
         }
     }
+
+    public IReadOnlyList<CodexThreadInfo> ReadLocalThreads() =>
+        ApplyPinnedState(CodexStateThreadTitleProvider.ReadThreads());
 
     private static string ReadSharedText(string path)
     {
@@ -85,6 +144,11 @@ public sealed class CodexSidebarCatalog
             HasPinnedState = root.TryGetProperty("pinned-thread-ids", out _),
             ChatGptPinned = ReadChatGptPinned(root,chatGptAccountId),
         };
+        catalog._migrated=root.EnumerateObject().Any(prop=>
+            prop.Name.StartsWith("electron-owner-value:app-server-projects-migration-by-host:",StringComparison.Ordinal) &&
+            prop.Value.ValueKind==JsonValueKind.Object && prop.Value.EnumerateObject().Any(host=>
+                host.Name.StartsWith("local:",StringComparison.Ordinal) && host.Value.ValueKind==JsonValueKind.Object &&
+                host.Value.TryGetProperty("projectsMigrated",out var done) && done.ValueKind==JsonValueKind.True));
         foreach (var id in Strings(root, "projectless-thread-ids")) catalog._projectless.Add(id);
         if (root.TryGetProperty("thread-project-assignments", out var assignments))
             foreach (var item in assignments.EnumerateObject())
@@ -95,7 +159,12 @@ public sealed class CodexSidebarCatalog
                 if (item.Value.ValueKind == JsonValueKind.String) catalog._rootHints[item.Name] = item.Value.GetString()!;
         if (root.TryGetProperty("app-server-project-id-by-legacy-project-id-by-host", out var aliases))
             foreach (var host in aliases.EnumerateObject().Where(host => host.Name.StartsWith("local:", StringComparison.Ordinal)))
-                foreach (var item in host.Value.EnumerateObject()) catalog._projectAliases[item.Value.GetString()!] = item.Name;
+                foreach (var item in host.Value.EnumerateObject()) if(item.Value.ValueKind==JsonValueKind.String)
+                {
+                    var modern=item.Value.GetString()!;
+                    catalog._projectAliases[modern]=item.Name;
+                    catalog._projectAliases[item.Name]=modern;
+                }
         return catalog;
     }
 
@@ -118,13 +187,12 @@ public sealed class CodexSidebarCatalog
 
     public CodexSavedProject? ProjectFor(CodexThreadInfo thread)
     {
-        if (_assignments.TryGetValue(thread.Id, out var assigned)) return Projects.FirstOrDefault(project => project.Id == assigned);
+        CodexSavedProject? Find(string key)=>Projects.FirstOrDefault(project=>project.Id==key) ??
+            (_projectAliases.TryGetValue(key,out var alias) ? Projects.FirstOrDefault(project=>project.Id==alias) : null);
+        if(_modern && !string.IsNullOrEmpty(thread.ProjectId))return Find(thread.ProjectId);
+        if (_assignments.TryGetValue(thread.Id, out var assigned)) return Find(assigned);
         if (_projectless.Contains(thread.Id)) return null;
-        if (thread.ProjectId is { } id)
-        {
-            var canonical = _projectAliases.GetValueOrDefault(id, id);
-            if (Projects.FirstOrDefault(project => project.Id == canonical) is { } project) return project;
-        }
+        if(thread.ProjectId is {} id && Find(id) is {} project)return project;
         var path = NormalizePath(_rootHints.GetValueOrDefault(thread.Id, thread.WorkingDirectory ?? ""));
         return Projects.SelectMany(project => project.RootPaths.Select(root => (Project: project, Path: NormalizePath(root))))
             .Where(item => path.Equals(item.Path, StringComparison.OrdinalIgnoreCase) || path.StartsWith(item.Path + "\\", StringComparison.OrdinalIgnoreCase))
