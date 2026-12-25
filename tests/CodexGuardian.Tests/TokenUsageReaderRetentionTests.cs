@@ -14,10 +14,10 @@ public sealed class TokenUsageReaderRetentionTests
         {
             primary = new { used_percent = used, window_minutes = 300, resets_at = At.AddHours(5).ToUnixTimeSeconds() }
         } }, seconds);
-    private static string Row(string id) => Line("token_usage_record", new
+    private static string Row(string id,int seconds=0) => Line("token_usage_record", new
     {
         response_id = id, turn_id = "turn", usage = new { input_tokens = 35, output_tokens = 7, total_tokens = 42 }
-    });
+    },seconds);
 
     [Fact]
     public async Task ReleasingOneReaderPreservesOtherReadersAndLateModelRevisions()
@@ -147,6 +147,57 @@ public sealed class TokenUsageReaderRetentionTests
             Assert.Equal(126,changed.Total.TotalTokens);
         }
         finally{File.Delete(path);}
+    }
+
+    [Fact]
+    public async Task ATemporarilyLockedLogDoesNotBecomeAPermanentEmptyResult()
+    {
+        var home=Path.Combine(TestPaths.Root,"retry-reader",Guid.NewGuid().ToString("N"));
+        var sessions=Directory.CreateDirectory(Path.Combine(home,"sessions")).FullName;
+        var locked=Path.Combine(sessions,"busy.jsonl");
+        await File.WriteAllTextAsync(locked,Row("busy"));
+        await File.WriteAllTextAsync(Path.Combine(sessions,"available.jsonl"),Row("visible"));
+        var reader=new CodexTokenUsageReader(home,Path.Combine(home,"cache"));
+        using(var writer=new FileStream(locked,FileMode.Open,FileAccess.Write,FileShare.None))
+        {
+            Assert.Single((await reader.ReadAsync(DateTimeOffset.MinValue)).Rows);
+            Assert.True(reader.Incomplete);
+        }
+        Assert.Equal(84,(await reader.ReadAsync(DateTimeOffset.MinValue)).Total.TotalTokens);
+        Assert.False(reader.Incomplete);
+    }
+
+    [Fact]
+    public async Task QuickViewAfterIdleBuildsOneCacheForRecentAndFullHistory()
+    {
+        var home=Path.Combine(TestPaths.Root,"idle-reader",Guid.NewGuid().ToString("N"));
+        var cache=Path.Combine(home,"cache");
+        var moved=Path.Combine(home,"reopened");
+        var sessions=Directory.CreateDirectory(Path.Combine(home,"sessions")).FullName;
+        var recent=At.AddDays(10);
+        for(var i=0;i<6;i++)
+        {
+            var log=Path.Combine(sessions,$"{i}.jsonl");
+            await File.WriteAllTextAsync(log,Line("session_meta",new{id=$"session-{i}"})+
+                Row($"older-{i}")+Limit(10+i,i)+Row($"recent-{i}",10*86400));
+            File.SetLastWriteTimeUtc(log,recent.UtcDateTime);
+        }
+        var quick=new CodexTokenUsageReader(home,cache,false);
+        var today=await quick.ReadAsync(recent.AddDays(-7));
+        Assert.Equal(6,today.Rows.Count);
+        Assert.All(today.Rows,row=>Assert.StartsWith("recent-",row.ResponseId,StringComparison.Ordinal));
+        Assert.Empty(quick.QuotaSnapshots);
+        Directory.Move(cache,moved);
+        // Backdate the cache files so a second pass through the raw logs
+        // would be observable even on a filesystem with coarse timestamps.
+        var files=Directory.GetFiles(moved,"*.json.gz",SearchOption.AllDirectories);
+        Assert.Equal(6,files.Length);
+        foreach(var file in files)File.SetLastWriteTimeUtc(file,At.UtcDateTime);
+        var dashboard=new CodexTokenUsageReader(home,moved);
+        var all=await dashboard.ReadAsync(DateTimeOffset.MinValue);
+        Assert.Equal(12,all.Rows.Count);
+        Assert.Equal(6,dashboard.QuotaSnapshots.Count);
+        Assert.All(files,file=>Assert.Equal(At.UtcDateTime,File.GetLastWriteTimeUtc(file)));
     }
 
     [Fact]

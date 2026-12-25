@@ -93,6 +93,102 @@ public class ProjectUsageTests
         Assert.Equal(120,index.Tasks.Sum(task=>task.Total.TotalTokens));
     }
 
+    [Fact]
+    public void MigratedProjectListTracksSqliteOnlyChangesIncludingEmptyAndOffline()
+    {
+        var home=Directory.CreateDirectory(Path.Combine(TestPaths.Root,"projects",Guid.NewGuid().ToString("N"))).FullName;
+        var state=Path.Combine(home,".codex-global-state.json");
+        var database=Path.Combine(home,"state_5.sqlite");
+        var cache=Path.Combine(home,"cached.json");
+        File.WriteAllText(state,"""
+            {"local-projects":{"old":{"name":"Old","rootPaths":[]},"gone":{"name":"Removed","rootPaths":[]}},
+             "app-server-project-id-by-legacy-project-id-by-host":{"local:test":{"old":"db1","gone":"deleted"}},
+             "electron-owner-value:app-server-projects-migration-by-host:test":{"local:test":{"projectsMigrated":true}},
+             "thread-project-assignments":{"t":{"projectKind":"local","projectId":"old"},"u":{"projectKind":"local","projectId":"gone"}}}
+            """);
+        object? Invoke(string name,params object?[] args)=>typeof(CodexStateThreadTitleProvider)
+            .GetMethod(name,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.Invoke(null,args);
+        object?[] open=[database,nint.Zero,6,nint.Zero];
+        Assert.Equal(0,(int)Invoke("SqliteOpen",open)!);
+        var handle=(nint)open[1]!;
+        void Sql(string command)
+        {
+            object?[] args=[handle,command,-1,nint.Zero,nint.Zero];
+            Assert.Equal(0,(int)Invoke("SqlitePrepare",args)!);
+            var stmt=(nint)args[3]!;
+            try{Assert.Equal(101,(int)Invoke("SqliteStep",stmt)!);}
+            finally{Invoke("SqliteFinalize",stmt);}
+        }
+        try
+        {
+            Sql("CREATE TABLE projects(id TEXT,name TEXT,position INTEGER)");
+            Sql("CREATE TABLE project_roots(project_id TEXT,position INTEGER,path TEXT)");
+            Sql("INSERT INTO projects VALUES('db1','现有',1),('db2','新建',0)");
+            Sql("INSERT INTO project_roots VALUES('db1',1,'D:/secondary'),('db1',0,'C:/primary')");
+            var first=CodexSidebarCatalog.Read(home,cache);
+            Assert.Equal(["新建","现有"],first.Projects.Select(x=>x.Name));
+            Assert.Empty(first.Projects[0].RootPaths);
+            Assert.Equal(["C:/primary","D:/secondary"],first.Projects[1].RootPaths);
+            Assert.Equal("db1",first.ProjectFor(new("t","task"))?.Id);
+            Assert.Equal("db2",first.ProjectFor(new("t","task",ProjectId:"db2"))?.Id);
+            Assert.Null(first.ProjectFor(new("u","task",WorkingDirectory:"C:/primary")));
+            Assert.DoesNotContain("primary",File.ReadAllText(cache),StringComparison.Ordinal);
+            Assert.True(first.Matches(CodexSidebarCatalog.Read(home,cache)));
+            Sql("DELETE FROM projects WHERE id='db1'");
+            Sql("UPDATE projects SET name='改名' WHERE id='db2'");
+            var updated=CodexSidebarCatalog.Read(home,cache);
+            Assert.False(first.Matches(updated));
+            Assert.Equal("改名",Assert.Single(updated.Projects).Name);
+            Assert.Null(updated.ProjectFor(new("t","task")));
+            Sql("BEGIN EXCLUSIVE");
+            var offline=CodexSidebarCatalog.Read(home,cache);
+            Assert.True(offline.UsingSavedProjects);
+            Assert.Equal("改名",Assert.Single(offline.Projects).Name);
+            Sql("ROLLBACK");
+            Sql("DELETE FROM projects");
+            var empty=CodexSidebarCatalog.Read(home,cache);
+            Assert.Empty(empty.Projects);
+            Assert.False(empty.UsingSavedProjects);
+            Assert.Equal("[]",File.ReadAllText(cache));
+        }
+        finally{Invoke("SqliteClose",handle);}
+    }
+
+    [Fact]
+    public void OfflineCatalogSurvivesRestartWithoutRestoringDeletedLegacyProjects()
+    {
+        var home=Directory.CreateDirectory(Path.Combine(TestPaths.Root,"offline",Guid.NewGuid().ToString("N"))).FullName;
+        File.WriteAllText(Path.Combine(home,".codex-global-state.json"),"""
+            {"local-projects":{"stale":{"name":"Archived","rootPaths":[]}},
+             "electron-owner-value:app-server-projects-migration-by-host:test":{"local:test":{"projectsMigrated":true}}}
+            """);
+        var cache=Path.Combine(home,"snapshot.json");
+        File.WriteAllText(cache,"""[{"Id":"live","Name":"New"}]""");
+        var saved=CodexSidebarCatalog.Read(home,cache);
+        Assert.True(saved.UsingSavedProjects);
+        Assert.Equal("New",Assert.Single(saved.Projects).Name);
+        File.WriteAllText(cache,"[");
+        Assert.Empty(CodexSidebarCatalog.Read(home,cache).Projects);
+        File.WriteAllText(cache,"[]");
+        Assert.Empty(CodexSidebarCatalog.Read(home,cache).Projects);
+    }
+
+    [Fact]
+    public void PreviewRespectsBeijingMidnightAndClearedHistory()
+    {
+        var home=Directory.CreateDirectory(Path.Combine(TestPaths.Root,"preview",Guid.NewGuid().ToString("N"))).FullName;
+        var path=Path.Combine(home,"preview.json");
+        var at=Now.Date.AddHours(15).AddMinutes(59);
+        var saved=new DailyUsagePreview(new DateTimeOffset(at,TimeSpan.Zero),DateTimeOffset.MinValue,1234);
+        PanelCache.Write(path,saved);
+        Assert.Equal(saved,DailyUsagePreview.Load(path,saved.At.AddSeconds(30),saved.Cutoff));
+        Assert.Null(DailyUsagePreview.Load(path,saved.At.AddMinutes(1),saved.Cutoff));
+        Assert.Null(DailyUsagePreview.Load(path,saved.At,saved.At.AddDays(-1)));
+        Assert.Null(DailyUsagePreview.Load(path,saved.At.AddSeconds(-1),saved.Cutoff));
+        File.WriteAllText(path,"{");
+        Assert.Null(DailyUsagePreview.Load(path,saved.At,saved.Cutoff));
+    }
+
     private static CodexSidebarCatalog Catalog() => CodexSidebarCatalog.Parse("""
     {"local-projects":{"p":{"name":"Saved project","rootPaths":["C:/work/app"]}}}
     """);
