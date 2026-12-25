@@ -5,7 +5,7 @@
     <ProjectReference Include="..\CodexGuardian.Storage\CodexGuardian.Storage.csproj" />
   </ItemGroup>
 
-  <ItemGroup><PackageReference Include="ZstdSharp.Port" Version="0.8.8" /></ItemGroup>
+  <ItemGroup><PackageReference Include="ZstdSharp.Port" Version="0.9.1" /></ItemGroup>
 
   <PropertyGroup>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
