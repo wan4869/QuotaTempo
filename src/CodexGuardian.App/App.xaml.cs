@@ -94,13 +94,30 @@ public partial class App : System.Windows.Application, IDisposable
         _returnToWidget=e.Args.Contains("--ui-host") && mode is not null;
         var commands=_returnToWidget ? new System.IO.StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8) : null;
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        var launch=commands?.ReadLineAsync();
+        var prices=Task.Run(ModelPriceSync.Load);
+        Settings = SettingsStore.Load();
+        Localization.Apply(Settings.LanguageCode);
+        _floatingLanguage=Localization.LanguageCode;
         if(commands is not null)
         {
-            // The resident may still be waiting for a click. Keep the dispatcher
-            // available for Windows messages while the pipe is idle.
+            // Build only the hidden shell during a hover. The resident passes
+            // its monitoring start before launch, and live data on release.
+            if(!launch!.IsCompleted)
+            {
+                var monitor=new MainWindow();
+                MainWindow=monitor;
+                _miniWindow=new MiniQuotaWindow(this,monitor,true);
+                if(!launch.IsCompleted)
+                {
+                    _miniWindow.PrepareAnchor(null);
+                    _trayPanel=new TrayPanelWindow(this,monitor);
+                    _trayPanel.PrepareLayout();
+                }
+            }
             try
             {
-                if(await commands.ReadLineAsync() is {} line)
+                if(await launch is {} line)
                     StartupWidget=System.Text.Json.JsonSerializer.Deserialize<WidgetSnapshot>(line);
             }
             catch(Exception ex) when(ex is System.Text.Json.JsonException or System.IO.IOException) { }
@@ -123,20 +140,17 @@ public partial class App : System.Windows.Application, IDisposable
         }
         var dashboard=mode is "dashboard" or "settings" || e.Args.Contains("--dashboard",StringComparer.OrdinalIgnoreCase);
         if(dashboard && mode!="settings")_initialRead=new();
-        var prices=Task.Run(ModelPriceSync.Load);
-        Settings = SettingsStore.Load();
         var initialQuota=StartupWidget?.Observation.ValueKind==System.Text.Json.JsonValueKind.Object
             ? AutoPause.RestoreObservation(Settings.AutoPause,StartupWidget.Observation.GetRawText()) : null;
-        Localization.Apply(Settings.LanguageCode);
-        _floatingLanguage=Localization.LanguageCode;
         if(!_returnToWidget && Settings.FollowCodex)FollowCodexRegistration.TryApply(true);
 
-        MainWindow = new MainWindow();
-        var quick=_returnToWidget && mode is "quick" or "prepare";
+        MainWindow ??= new MainWindow();
+        ((MainWindow)MainWindow).WatchSessions();
+        var quick=_returnToWidget && mode=="quick";
         if(initialQuota is not null)((MainWindow)MainWindow).ViewModel.RestoreDisplay(initialQuota,
             quick && StartupWidget?.Fresh==true);
         if(quick)((MainWindow)MainWindow).ViewModel.PreloadUsage(Settings.HighResponseTokenThreshold);
-        _miniWindow=new MiniQuotaWindow(this,(MainWindow)MainWindow,_returnToWidget);
+        _miniWindow??=new MiniQuotaWindow(this,(MainWindow)MainWindow,_returnToWidget);
         _openingFromWidget=_returnToWidget && mode=="quick";
         // A panel host uses the mini window only for receipt ownership and
         // monitor geometry. Rust keeps the same visible widget and hit targets.
@@ -160,11 +174,7 @@ public partial class App : System.Windows.Application, IDisposable
             new Thread(()=>ReadResidentCommands(commands))
                 {IsBackground=true,Name="QuotaTempo panel commands"}.Start();
             if(mode=="quick")ExpandQuickPanel();
-            else
-            {
-                if(mode=="prepare")_trayPanel=new TrayPanelWindow(this,(MainWindow)MainWindow);
-                PublishResidentState();
-            }
+            else PublishResidentState();
         }
         else
         {
@@ -341,6 +351,8 @@ public partial class App : System.Windows.Application, IDisposable
                     await WindowTransition.AnimateAsync(_trayPanel,true,Settings.ReduceMotion);
                     if(transitionVersion!=_panelTransitionVersion)break;
                     System.Windows.Input.Mouse.Synchronize();
+                    if(_returnToWidget && _dashboardWindow is null)
+                        _=Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle,PrepareDashboard);
                 }
                 else
                 {
@@ -357,6 +369,8 @@ public partial class App : System.Windows.Application, IDisposable
                     }
                     if(transitionVersion!=_panelTransitionVersion)break;
                     System.Windows.Input.Mouse.Synchronize();
+                    if(_returnToWidget && _dashboardWindow is null)
+                        _=Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle,PrepareDashboard);
                 }
             }
         }
@@ -406,6 +420,8 @@ public partial class App : System.Windows.Application, IDisposable
         if(_returnToWidget)
         {
             _trayPanel?.RefreshView();
+            if(_dashboardWindow?.IsVisible==true && MainWindow is MainWindow main)
+                _dashboardWindow.ShowLivePreview(main.ViewModel);
             PublishResidentState();
             return;
         }
@@ -543,6 +559,17 @@ public partial class App : System.Windows.Application, IDisposable
         finally{_settingsUpdate.Release();}
     }
 
+    // Wait for the quick panel's first animation to finish. No history,
+    // account request or live timers until the user actually opens details.
+    private void PrepareDashboard()
+    {
+        if(IsShuttingDown || _trayPanel?.IsVisible!=true || _dashboardWindow is not null)return;
+        var window=new DashboardWindow();
+        _dashboardWindow=window;
+        window.Closed+=(_,_)=>_dashboardWindow=null;
+        window.PrepareLayout();
+    }
+
     public void ShowDashboard()=>ShowDashboardWithSettings(null);
 
     private void ShowDashboardWithSettings(SettingsWindow? initialSettings)
@@ -560,6 +587,7 @@ public partial class App : System.Windows.Application, IDisposable
             _dashboardWindow.Closed += (_, _) => _dashboardWindow = null;
         }
         if(initialSettings is not null)_dashboardWindow.ShowEmbeddedSettings(initialSettings);
+        else _dashboardWindow.StartInitialRead();
         if (_dashboardWindow.WindowState == WindowState.Minimized) _dashboardWindow.WindowState = WindowState.Normal;
         _dashboardWindow.Show();
         _dashboardWindow.Activate();

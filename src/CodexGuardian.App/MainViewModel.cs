@@ -100,6 +100,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public IReadOnlyList<Advice> LatestAdvices { get; private set; } = [];
     public BurnRatePrediction LatestPrediction => _latestPrediction;
     internal bool HasTokenUsage {get;private set;}
+    internal DailyUsagePreview? SavedToday {get;private set;}=DailyUsagePreview.Load();
     internal bool HasLiveUsage=>_conversationReport is not null;
     public TokenUsageReport TokenUsage { get; private set; } = new([]);
     public string? CurrentModel {get;private set;}
@@ -217,12 +218,19 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         var now = DateTimeOffset.UtcNow;
         var since = new[] { new DateTimeOffset(now.ToOffset(BeijingUsage.Offset).Date,BeijingUsage.Offset).AddDays(-7), _tokenUsageVisibility.ReadCutoff() }.Max();
         var threadsTask=Task.Run(()=>_threadTitles.ReadThreadsAsync(cancellationToken),cancellationToken);
-        TokenUsage = await Task.Run(()=>_tokenUsageReader.ReadAsync(since, cancellationToken),cancellationToken);
+        var read=await Task.Run(()=>_tokenUsageReader.ReadAsync(since,cancellationToken),cancellationToken);
+        if(_tokenUsageReader.Incomplete)
+        {
+            await threadsTask;
+            return;
+        }
+        TokenUsage=read;
+        SavedToday=null;
         CurrentModel=_tokenUsageReader.LatestModelSelection?.Model??(TokenUsage.Rows.Count>0 ? TokenUsage.Rows[0].Model : _tokenUsageReader.LatestRecordedModel);
         if(!HasTokenUsage)
         {
             HasTokenUsage=true;
-            if(!threadsTask.IsCompleted && System.Windows.Application.Current is App {IsShuttingDown:false} app)
+            if(System.Windows.Application.Current is App {IsShuttingDown:false} app)
                 app.UpdateTray();
         }
         var threads = await threadsTask;

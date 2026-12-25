@@ -19,18 +19,22 @@ public partial class DashboardWindow : Window, IDisposable
     // widget-only entry point never starts a full-history read.
     internal sealed class InitialRead : IDisposable
     {
-        internal readonly CodexHybridQuotaProvider Provider=new();
-        internal readonly CodexTokenUsageReader Reader=new();
+        internal readonly CodexHybridQuotaProvider Provider;
+        internal readonly CodexTokenUsageReader Reader;
         internal readonly DateTimeOffset Cutoff=new TokenUsageVisibilityStore().ReadCutoff();
         internal readonly Task<QuotaReadResult>? Quota;
         internal readonly Task<TokenUsageReport> Usage;
-        internal readonly CodexThreadTitleProvider Titles=new();
+        internal readonly CodexThreadTitleProvider Titles;
         internal readonly Task<IReadOnlyList<CodexThreadInfo>> Threads;
         internal readonly long Revision=CodexAppServerConnection.Shared.Revision;
-        internal readonly CancellationTokenSource Lifetime=new();
+        internal readonly CancellationTokenSource Lifetime;
         public void Dispose(){Lifetime.Cancel();Lifetime.Dispose();}
-        internal InitialRead(bool refreshQuota=true)
+        internal InitialRead(bool refreshQuota=true, DashboardWindow? window=null)
         {
+            Provider=window?._provider??new();
+            Reader=window?._tokenReader??new();
+            Titles=window?._threadTitleProvider??new();
+            Lifetime=window?._lifetime??new();
             var token=Lifetime.Token;
             if(refreshQuota)
             {
@@ -180,6 +184,16 @@ public partial class DashboardWindow : Window, IDisposable
         RefreshLockButton();
         _liveTimer.Tick += LiveTimer_Tick;
         _idleRelease.Tick += ReleaseWhenHidden;
+    }
+
+    internal void PrepareLayout()
+    {
+        if(Content is FrameworkElement root)root.Measure(new System.Windows.Size(Width,Height));
+    }
+
+    internal void StartInitialRead()
+    {
+        if(!IsLoaded && _initial is null)_initial=new(refreshQuota:false,window:this);
     }
 
     private void ArrangePreviewLayout()
@@ -374,6 +388,7 @@ public partial class DashboardWindow : Window, IDisposable
         if (ReferenceEquals(tab,TasksTab))
         {
             EnsureTaskView();
+            if(IsLoaded)_=RefreshProjectsAsync();
             if(_speedsDirty && !_suspended && _rawTokenUsage is not null)_=UpdateOutputSpeedsAsync(true);
         }
         if(ReferenceEquals(tab,ForecastTab) && !_suspended && _deferredModels is {} prepare)
@@ -408,8 +423,13 @@ public partial class DashboardWindow : Window, IDisposable
     {
         PausePanel.Refresh();
         if(System.Windows.Input.Mouse.LeftButton==System.Windows.Input.MouseButtonState.Pressed)return;
+        if(TasksTab.IsSelected && DateTimeOffset.UtcNow-_lastProjectCheck>=TimeSpan.FromSeconds(2))
+            _=RefreshProjectsAsync();
         var live=(System.Windows.Application.Current?.MainWindow as MainWindow)?.ViewModel;
-        if (_suspended && DateTimeOffset.Now-_lastLoad>=TimeSpan.FromSeconds(10) || DateTimeOffset.Now - _lastLoad >= TimeSpan.FromMinutes(1) || live?.CurrentModel!=_lastLiveModel || live?.WorkingTaskCount!=_lastLiveWorkingTasks ||
+        var newerBalance=live?.LatestSnapshot is {RefreshFailed:false} verified && _currentSnapshot is {} previous &&
+            verified.AccountScope==CodexAccountScope.Current && verified.CapturedAt>previous.CapturedAt &&
+            DateTimeOffset.Now-_lastLoad>=TimeSpan.FromSeconds(3);
+        if ((_retryRead && DateTimeOffset.Now-_lastLoad>=TimeSpan.FromSeconds(5)) || newerBalance || _suspended && DateTimeOffset.Now-_lastLoad>=TimeSpan.FromSeconds(10) || DateTimeOffset.Now - _lastLoad >= TimeSpan.FromMinutes(1) || live?.CurrentModel!=_lastLiveModel || live?.WorkingTaskCount!=_lastLiveWorkingTasks ||
             (live?.TokenUsage.Total.TotalTokens!=_lastLiveTotal || (live?.TokenUsage.Rows.Count>0 ? live.TokenUsage.Rows[0].ResponseId : null)!=_lastLiveResponse)
                 && DateTimeOffset.Now-_lastLoad>=TimeSpan.FromSeconds(3))
             await LoadDataAsync();
@@ -438,8 +458,35 @@ public partial class DashboardWindow : Window, IDisposable
         return await _provider.ReadAsync(_lifetime.Token);
     }
 
+    internal void ShowLivePreview(MainViewModel live)
+    {
+        if(!_loading || _disposed)return;
+        if(_rawTokenUsage is null && !_previewTotalShown)
+        {
+            if(live.HasTokenUsage)ShowTodayTotal(live.TokenUsage);
+            else if(live.SavedToday is {} saved && BeijingUsage.Date(saved.At)==BeijingUsage.Date(DateTimeOffset.UtcNow))
+            {
+                TodayTokenValue.Text=NumberDisplay.Compact(saved.Tokens);
+                TodayTokenChange.Text=Localization.Pick($"上次记录 {saved.At.ToOffset(BeijingUsage.Offset):HH:mm}",$"Saved {saved.At.ToOffset(BeijingUsage.Offset):HH:mm}");
+            }
+        }
+        if(_currentSnapshot is null && live.LatestSnapshot is {RefreshFailed:false} snapshot &&
+           snapshot.AccountScope is {Length:>0} scope && scope==CodexAccountScope.Current &&
+           snapshot.GetWeeklyFreshness(DateTimeOffset.UtcNow)==DataFreshness.Fresh &&
+           (_previewSnapshot is null || snapshot.CapturedAt>_previewSnapshot.CapturedAt))
+        {
+            _previewSnapshot=snapshot;
+            ApplyQuotaBuckets(snapshot);
+        }
+    }
+    private QuotaSnapshot? _previewSnapshot;
+    private bool _previewTotalShown;
+    private bool _retryRead;
+
     private void ShowTodayTotal(TokenUsageReport report)
     {
+        _previewTotalShown=true;
+        TodayTokenChange.Text="";
         var now=DateTimeOffset.UtcNow;
         var today=BeijingUsage.OnDate(report,BeijingUsage.Date(now),now);
         TodayTokenValue.Text=NumberDisplay.Compact(today.TotalTokens);
@@ -458,29 +505,47 @@ public partial class DashboardWindow : Window, IDisposable
         var liveSnapshot=(System.Windows.Application.Current?.MainWindow as MainWindow)?.ViewModel.LatestSnapshot;
         var useLive=!refreshQuota && liveSnapshot is not null && CodexAccountScope.Current is {Length:>0} liveAccount && liveSnapshot.AccountScope==liveAccount &&
             !liveSnapshot.RefreshFailed && liveSnapshot.GetWeeklyFreshness(DateTimeOffset.UtcNow)==DataFreshness.Fresh;
-        if(useLive && _currentSnapshot is null)ApplyQuotaBuckets(liveSnapshot!);
-        if(_rawTokenUsage is null && System.Windows.Application.Current?.MainWindow is MainWindow monitor && monitor.ViewModel.HasTokenUsage)
-        {
-            ShowTodayTotal(monitor.ViewModel.TokenUsage);
-        }
+        if(System.Windows.Application.Current?.MainWindow is MainWindow monitor)
+            ShowLivePreview(monitor.ViewModel);
         var initial=_initial;
         _initial=null;
         var quotaTask=useLive ? Task.FromResult(QuotaReadResult.Success(liveSnapshot!)) : ReadQuotaAsync(initial,refreshQuota);
         var threadsTask=initial?.Threads??Task.Run(()=>_threadTitleProvider.ReadThreadsAsync(_lifetime.Token));
         var usageCutoff = _tokenUsageVisibility.ReadCutoff();
         var usageSince = usageCutoff; // Task/project totals cover retained history; charts still filter their selected date range.
-        var usageTask = initial is not null && initial.Cutoff==usageSince ? initial.Usage
-            : Task.Run(() => _tokenReader.ReadAsync(usageSince,_lifetime.Token));
+        async Task<TokenUsageReport> CompleteUsageAsync()
+        {
+            var report=await (initial is not null && initial.Cutoff==usageSince ? initial.Usage
+                : Task.Run(() => _tokenReader.ReadAsync(usageSince,_lifetime.Token)));
+            if(_tokenReader.Incomplete)
+            {
+                // One locked log must not hide every readable day. Keep any
+                // complete view and do not use a partial report for forecasts.
+                if(!_disposed && _rawTokenUsage is null && report.Rows.Count>0)
+                    UsageHistory.SetData(report,[],_taskQuota,_dailyQuota);
+                throw new System.IO.IOException("Incomplete local usage scan.");
+            }
+            return report;
+        }
+        var usageTask=CompleteUsageAsync();
         var settings = System.Windows.Application.Current is App app ? app.Settings : new GuardianSettings();
         // Titles, project grouping and the official balance are independent.
         // Forecasts use the same rows as the display, without their task labels.
         var inputs=UpdateInputsAsync();
         var usage=UpdateUsageAsync();
         await Task.WhenAll(UpdateForecastAsync(),UpdateBreakdownAsync());
+        _retryRead=false;
 
         async Task UpdateInputsAsync()
         {
-            var (snapshot,entries)=await LoadQuotaInputsAsync(quotaTask,usageTask,settings.HistoryRetentionDays);
+            var result=await quotaTask;
+            _lifetime.Token.ThrowIfCancellationRequested();
+            if(_currentSnapshot is null && result.Snapshot is {RefreshFailed:false} balance && !ReferenceEquals(balance,_previewSnapshot))
+            {
+                _previewSnapshot=balance;
+                ApplyQuotaBuckets(balance);
+            }
+            var (snapshot,entries)=await LoadQuotaInputsAsync(result.Snapshot,usageTask,settings.HistoryRetentionDays);
             _lifetime.Token.ThrowIfCancellationRequested();
             _currentSnapshot=snapshot;
             _quotaEntries=entries;
@@ -519,21 +584,22 @@ public partial class DashboardWindow : Window, IDisposable
             var report=await usageTask;
             _lifetime.Token.ThrowIfCancellationRequested();
             // Never block local history on a slow account probe or remote thread list.
-            if(_rawTokenUsage is null && (!quotaTask.IsCompleted || !threadsTask.IsCompleted))
+            if(_rawTokenUsage is null)
             {
                 ShowTodayTotal(report);
                 UsageHistory.SetData(report,[],_taskQuota,_dailyQuota);
             }
             var threads = await threadsTask;
             _lifetime.Token.ThrowIfCancellationRequested();
-            var catalog = CodexSidebarCatalog.Read();
+            var catalog = await Task.Run(CodexSidebarCatalog.Read,_lifetime.Token);
+            _lifetime.Token.ThrowIfCancellationRequested();
             _=CumulativeValue.RefreshAsync(report,usageCutoff);
             var live=(System.Windows.Application.Current?.MainWindow as MainWindow)?.ViewModel;
             _lastLiveWorkingTasks=live?.WorkingTaskCount;_lastLiveModel=live?.CurrentModel;_lastLiveTotal=live?.TokenUsage.Total.TotalTokens??0;
             _lastLiveResponse=live?.TokenUsage.Rows.Count>0 ? live.TokenUsage.Rows[0].ResponseId : null;
             var usageDate = BeijingUsage.Date(DateTimeOffset.Now);
             var unchanged = _rawTokenUsage is not null && _lastUsageDate == usageDate && (ReferenceEquals(_rawTokenUsage,report) || _rawTokenUsage.RecordedRows.SequenceEqual(report.RecordedRows)) &&
-                _threads.Count == threads.Count && _threads.SequenceEqual(threads) && _sidebarCatalog.ModifiedAt == catalog.ModifiedAt && _sidebarCatalog.ChatGptPinned.SequenceEqual(catalog.ChatGptPinned);
+                _threads.Count == threads.Count && _threads.SequenceEqual(threads) && _sidebarCatalog.Matches(catalog);
             _rawTokenUsage = report;
             _lastUsageDate = usageDate;
             _threads = threads;
@@ -549,6 +615,7 @@ public partial class DashboardWindow : Window, IDisposable
                 _lifetime.Token.ThrowIfCancellationRequested();
                 _tokenUsage = named;
                 ApplyTokenPresentation(presentation);
+                EnsureTaskView();
             }
 
             await UpdateOutputSpeedsAsync(!unchanged);
@@ -562,20 +629,23 @@ public partial class DashboardWindow : Window, IDisposable
         }
         catch(OperationCanceledException) when(_lifetime.IsCancellationRequested) { }
         catch(Exception error) when(error is System.IO.IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
-        {if(!_disposed)StatusText.Text=Localization.Pick("加载暂时失败，请稍后刷新；已显示的数据保留。","Loading failed. Refresh to retry; displayed data is retained.");}
+        {
+            _retryRead=true;
+            if(!_disposed)StatusText.Text=Localization.Pick("部分记录暂时无法读取，稍后自动重试。","Some records are unavailable. Retrying soon.");
+        }
         finally
         {
             _loading=false;
+            _previewSnapshot=null;_previewTotalShown=false;
             if(_disposed)FinishDisposal();
             else {DashboardRefresh.IsEnabled=true;_lastLoad=DateTimeOffset.Now;}
         }
     }
 
     private async Task<(QuotaSnapshot? Snapshot,QuotaHistoryEntry[] Entries)> LoadQuotaInputsAsync(
-        Task<QuotaReadResult> quotaTask,Task<TokenUsageReport> usage,int retentionDays)
+        QuotaSnapshot? snapshot,Task<TokenUsageReport> usage,int retentionDays)
     {
         var token=_lifetime.Token;
-        var snapshot=(await quotaTask.ConfigureAwait(false)).Snapshot;
         var scope=snapshot is null ? CodexAccountScope.Current : snapshot.AccountScope;
         var since=DateTimeOffset.UtcNow.AddDays(snapshot is null ? -90 : -retentionDays);
         return await Task.Run(async () =>
@@ -611,6 +681,47 @@ public partial class DashboardWindow : Window, IDisposable
         _suspended=false;
         UsageHistory.SetData(_historyReport ?? _tokenUsage, _taskQuotaEntries ?? _quotaEntries, _taskQuota, _dailyQuota);
         EnsureTaskView();
+    }
+
+    private bool _checkingProjects;
+    private DateTimeOffset _lastProjectCheck;
+    private async Task RefreshProjectsAsync()
+    {
+        if(_disposed || _checkingProjects || _suspended || (_loading && _rawTokenUsage is not null))return;
+        _checkingProjects=true;
+        _lastProjectCheck=DateTimeOffset.UtcNow;
+        try
+        {
+            var report=_tokenUsage;
+            var previous=_sidebarCatalog;
+            var initial=_rawTokenUsage is null;
+            var threads=_threads;
+            // Project-only changes do not generate token events. Poll the
+            // small local index only while this tab is visible.
+            var update=await Task.Run(()=>
+            {
+                var next=CodexSidebarCatalog.Read();
+                var current=next.ReadLocalThreads();
+                if(current.Count==0 && threads.Count>0)current=threads;
+                var index=previous.Matches(next) && current.SequenceEqual(threads)
+                    ? null : CodexUsageIndex.Build(report,current,next);
+                return (next,current,index);
+            });
+            if(_disposed || _suspended || !TasksTab.IsSelected || update.index is null ||
+               !ReferenceEquals(report,_tokenUsage) || !ReferenceEquals(previous,_sidebarCatalog) ||
+               (initial ? _rawTokenUsage is not null : _loading))return;
+            _sidebarCatalog=update.next;
+            _threads=update.current;
+            _usageIndex=update.index;
+            _taskSidebarDirty=true;
+            ShowUsageOverview();
+            EnsureTaskView();
+        }
+        catch(Exception error) when(error is System.IO.IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            if(!_disposed)UsageOverviewText.Text=Localization.Pick("项目暂时无法读取，正在重试","Retrying local projects");
+        }
+        finally{_checkingProjects=false;}
     }
 
     private void EnsureTaskView()
@@ -814,8 +925,15 @@ public partial class DashboardWindow : Window, IDisposable
         _historyReport = report;
         _usageIndex = presentation.Index;
         _taskSidebarDirty = true;
-        UsageOverviewText.Text = Localization.Text("UsageOverview", NumberDisplay.Format(_usageIndex.Tasks.Sum(task => task.Total.TotalTokens)), _usageIndex.Tasks.Count);
+        ShowUsageOverview();
         TokenScanText.Text = Localization.Pick("项目与任务 · 不含已归档与 Auto Review","Projects and tasks · excludes archives and Auto Review");
+    }
+
+    private void ShowUsageOverview()
+    {
+        UsageOverviewText.Text=(_sidebarCatalog.UsingSavedProjects ? Localization.Pick("项目待同步 · ","Pending project sync · ") : "")+
+            (_rawTokenUsage is null ? Localization.Pick("正在读取本机用量…","Reading local usage…") :
+            Localization.Text("UsageOverview",NumberDisplay.Format(_usageIndex.Tasks.Sum(task=>task.Total.TotalTokens)),_usageIndex.Tasks.Count));
     }
 
     private void TaskSearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -838,17 +956,17 @@ public partial class DashboardWindow : Window, IDisposable
         var expanded = _savedExpanded ?? FlattenSidebar(_sidebarNodes).Where(node => node.IsExpanded).Select(node => node.Key).ToHashSet(StringComparer.Ordinal);
         var query = TaskSearchBox.Text.Trim();
         bool Matches(string name) => name.Contains(query, StringComparison.CurrentCultureIgnoreCase);
-        UsageSidebarNode TaskNode(TaskUsageDisplayRow task) => new("task:" + task.Id, task.Name, task.TotalText,
+        UsageSidebarNode TaskNode(TaskUsageDisplayRow task) => new("task:" + task.Id, task.Name, _rawTokenUsage is null ? "—" : task.TotalText,
             TaskId:task.Id, LastActive:task.LastActive, LastActiveText:task.LastActiveText, TotalTokens:task.TotalTokens);
         var pinnedIds=_usageIndex.Tasks.Where(task=>task.Thread.IsPinned).Select(task=>task.Thread.Id).ToHashSet(StringComparer.Ordinal);
         var pinned=_taskRows.Where(task=>pinnedIds.Contains(task.Id) && Matches(task.Name)).Select(TaskNode).ToArray();
         var cloudPinned=_sidebarCatalog.ChatGptPinned.Where(chat=>Matches(chat.Title)).Select(chat=>new UsageSidebarNode("chatgpt:"+chat.Id,chat.Title,"ChatGPT",Conversation:chat)).ToArray();
         var projects = _usageIndex.Projects.Select(project => new UsageSidebarNode("scope:" + project.Key, project.Name,
-            NumberDisplay.Format(project.Total.TotalTokens), ProjectKey:project.Key, TotalTokens:project.Total.TotalTokens,
+            _rawTokenUsage is null ? "—" : NumberDisplay.Format(project.Total.TotalTokens), ProjectKey:project.Key, TotalTokens:project.Total.TotalTokens,
             Children: _taskRows.Where(task => task.ProjectKey == project.Key && (Matches(project.Name) || Matches(task.Name))).Select(TaskNode).ToArray()))
             .Where(node => Matches(node.Name) || node.Items.Count > 0).ToArray();
         var tasks = _taskRows.Where(task => !pinnedIds.Contains(task.Id) && task.ProjectKey.Length == 0 && Matches(task.Name)).Select(TaskNode).ToArray();
-        _sidebarNodes = [..(pinned.Length+cloudPinned.Length>0 ? new UsageSidebarNode[]{new("pinned",Localization.Pick("置顶","Pinned"),"",Children:[..pinned,..cloudPinned],IsSection:true)} : []),new("projects", Localization.Text("SidebarProjects"), "", Children: projects, IsSection: true),
+        _sidebarNodes = [..(pinned.Length+cloudPinned.Length>0 ? new UsageSidebarNode[]{new("pinned",Localization.Pick("置顶","Pinned"),"",Children:[..pinned,..cloudPinned],IsSection:true)} : []),new("projects", Localization.Text("SidebarProjects")+(_sidebarCatalog.UsingSavedProjects ? Localization.Pick(" · 待同步"," · Pending sync") : ""), "", Children: projects, IsSection: true),
             new("tasks", Localization.Text("SidebarTasks"), "", Children: tasks, IsSection: true)];
         var nodes = FlattenSidebar(_sidebarNodes).ToArray();
         var selected = nodes.FirstOrDefault(node => node.Key == selectedKey);
@@ -865,7 +983,8 @@ public partial class DashboardWindow : Window, IDisposable
         _updatingSidebar = true;
         UsageSidebar.ItemsSource = _sidebarNodes;
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,()=>_updatingSidebar=false);
-        ShowSidebarNode(selected);
+        if(_rawTokenUsage is not null)ShowSidebarNode(selected);
+        else ShowPendingSelection(selected);
         TaskResultText.Text = Localization.Text("TaskResultCount", nodes.Count(node => node.TaskId is not null), _taskRows.Count);
         TaskEmptyState.Visibility = projects.Length == 0 && tasks.Length == 0 && pinned.Length+cloudPinned.Length==0 ? Visibility.Visible : Visibility.Collapsed;
         if (offset is { } position && viewer is not null)
@@ -886,7 +1005,17 @@ public partial class DashboardWindow : Window, IDisposable
 
     private void UsageSidebar_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        if (!_updatingSidebar) ShowSidebarNode(e.NewValue as UsageSidebarNode);
+        if(_updatingSidebar)return;
+        if(_rawTokenUsage is null)ShowPendingSelection(e.NewValue as UsageSidebarNode);
+        else ShowSidebarNode(e.NewValue as UsageSidebarNode);
+    }
+
+    private void ShowPendingSelection(UsageSidebarNode? node)
+    {
+        _detailKey=node?.Key;
+        SelectedTaskTitle.Text=node?.Name ?? Localization.Text("SelectTaskPrompt");
+        TaskBreadcrumb.Text=_retryRead ? Localization.Pick("本机记录待同步","Pending usage sync") :
+            Localization.Pick("正在读取本机用量…","Reading local usage…");
     }
 
     private void ShowSidebarNode(UsageSidebarNode? node)
@@ -1209,6 +1338,7 @@ public partial class DashboardWindow : Window, IDisposable
         _selectedDetailTask=task;
         if (task is null)
         {
+            TaskBreadcrumb.Text="";
             SelectedTaskTitle.Text = Localization.Text("SelectTaskPrompt");
             SelectedTaskMeta.Text = string.Empty;
             SelectedTaskTotal.Text = string.Empty;

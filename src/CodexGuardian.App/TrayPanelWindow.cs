@@ -115,8 +115,9 @@ public sealed class TrayPanelWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        _themeSource=(System.Windows.Interop.HwndSource)PresentationSource.FromVisual(this);
-        _themeSource.AddHook(ThemeWindowMessage);
+        // EnsureHandle can run before the visual is attached to its source.
+        _themeSource=System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+        _themeSource?.AddHook(ThemeWindowMessage);
     }
     private IntPtr ThemeWindowMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam,ref bool handled)
     {
@@ -158,6 +159,12 @@ public sealed class TrayPanelWindow : Window
         try{Hide();}finally{_suppressDeactivation=false;}
     }
     private Point? _residentAnchor;
+    internal void PrepareLayout()
+    {
+        _=new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle();
+        _surface.Measure(new System.Windows.Size(Width,double.PositiveInfinity));
+    }
+
     public void ShowBelow(Window anchor,bool forTransition=false,string? physicalCenter=null)
     {
         _residentAnchor=null;
@@ -297,7 +304,19 @@ public sealed class TrayPanelWindow : Window
     {
 
         _sections.Children.Clear();_countdowns.Clear();_pacing.Clear();_values.Clear();_bars.Clear();_drops.Clear();_historyView=null;_budgetView=null;_extraBalance=null;_creditDrop=null;_todayTokens=null;_todayCost=null;
-        if(snapshot is null){_sections.Children.Add(Text(Localization.Pick("暂无可信额度；请确认 Codex 已登录，然后点击刷新。","No trusted quota. Sign in to Codex and refresh."),13));return;}
+        if(snapshot is null)
+        {
+            if(!(_app.Settings.HiddenTraySections??[]).Contains("tokens") && !(_app.Settings.HiddenTraySections??[]).Contains("budget"))
+            {
+                _sections.Children.Add(Text(Localization.Pick("本机今日 Token","Local tokens today"),12));
+                _todayTokens=Text("",24);
+                _todayCost=Text("",11);
+                _sections.Children.Add(_todayTokens);
+                _sections.Children.Add(_todayCost);
+            }
+            _sections.Children.Add(Text(Localization.Pick("暂未读取到官方额度","Official quota unavailable"),13));
+            return;
+        }
         foreach(var name in _order)
         {
             if((_app.Settings.HiddenTraySections??[]).Contains(name))continue;
@@ -359,8 +378,12 @@ public sealed class TrayPanelWindow : Window
         if(_todayTokens is null)return;
         if(!_monitor.ViewModel.HasTokenUsage)
         {
-            _todayTokens.Text="—";_todayTokens.ToolTip=null;
-            if(_todayCost is not null)_todayCost.Text=Localization.Pick("读取中…","Loading…");
+            var saved=_monitor.ViewModel.SavedToday;
+            if(saved is not null && BeijingUsage.Date(saved.At)!=BeijingUsage.Date(now))saved=null;
+            _todayTokens.Text=saved is null ? "—" : NumberDisplay.Compact(saved.Tokens);
+            _todayTokens.ToolTip=null;
+            if(_todayCost is not null)_todayCost.Text=saved is null ? Localization.Pick("读取中…","Loading…")
+                : Localization.Pick($"上次记录 {saved.At.ToOffset(BeijingUsage.Offset):HH:mm}",$"Saved {saved.At.ToOffset(BeijingUsage.Offset):HH:mm}");
             return;
         }
         var rows=report.Rows.Where(r=>BeijingUsage.Date(r.Timestamp)==BeijingUsage.Date(now) && r.Timestamp<=now).ToArray();
