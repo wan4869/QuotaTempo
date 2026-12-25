@@ -16,7 +16,7 @@ public sealed class MainWindow : Window, IDisposable
     private readonly DispatcherTimer _refreshTimer;
     private readonly DispatcherTimer _countdownTimer;
     private readonly DispatcherTimer _activityReadTimer;
-    private readonly CodexSessionActivityObserver _activityObserver = new();
+    private CodexSessionActivityObserver? _activityObserver;
     private int _activityDispatchQueued;
     private bool _activityImmediateRead;
     private bool _activityReadPending;
@@ -33,7 +33,11 @@ public sealed class MainWindow : Window, IDisposable
             if(System.Windows.Application.Current is App current)await current.AutoPause.CheckAsync(current,_viewModel.LatestSnapshot);
         }, Dispatcher);
         _activityReadTimer = new(TimeSpan.FromMilliseconds(40), DispatcherPriority.Normal, ActivityReadTimer_Tick, Dispatcher);
-        _activityObserver.ActivityObserved += ActivityObserver_ActivityObserved;
+        // DispatcherTimer's four-argument constructor starts immediately.
+        // A standby window must not poll, run rules or watch sessions.
+        _refreshTimer.Stop();
+        _countdownTimer.Stop();
+        _activityReadTimer.Stop();
         if (System.Windows.Application.Current is App app) ApplySettings(app.Settings);
     }
 
@@ -81,6 +85,12 @@ public sealed class MainWindow : Window, IDisposable
     }
 
     public MainViewModel ViewModel => _viewModel;
+    internal void WatchSessions()
+    {
+        _activityObserver=new();
+        _activityObserver.ActivityObserved+=ActivityObserver_ActivityObserved;
+    }
+
     public async Task StartMonitoringAsync()
     {
         await RefreshQuotaAsync();
@@ -144,8 +154,11 @@ public sealed class MainWindow : Window, IDisposable
         _refreshTimer.Stop();
         _countdownTimer.Stop();
         _activityReadTimer.Stop();
-        _activityObserver.ActivityObserved -= ActivityObserver_ActivityObserved;
-        _activityObserver.Dispose();
+        if(_activityObserver is not null)
+        {
+            _activityObserver.ActivityObserved -= ActivityObserver_ActivityObserved;
+            _activityObserver.Dispose();
+        }
         _viewModel.Dispose();
         _notificationDecisions.Dispose();
         GC.SuppressFinalize(this);

@@ -1,6 +1,6 @@
 [package]
 name = "quota-desk"
-version = "1.38.3"
+version = "1.38.5"
 edition = "2021"
 publish = false
 

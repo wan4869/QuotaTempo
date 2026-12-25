@@ -12,6 +12,7 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
         IgnoreReadOnlyProperties = true,
     };
+    private readonly bool _defaultHome = codexHome is null;
     private readonly string _codexHome = codexHome ?? ResolveCodexHome();
     private readonly string? _cacheDirectory = codexHome is null
         ? Path.Combine(CodexGuardian.Storage.GuardianDataPaths.RootDirectory, CacheDirectoryName)
@@ -22,6 +23,8 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
     private static readonly Dictionary<string, WeakReference<ReadState>> Shared = new(StringComparer.OrdinalIgnoreCase);
     private ReadState? _activeState;
     private TokenUsageReport? _lastReport;
+    private DateTimeOffset _lastPreviewWrite;
+    public bool Incomplete {get;private set;}
     // Protected by the shared reader lock. Clear all row references after copying
     // the immutable report, but reuse the backing storage on the next log append.
     private Dictionary<string,TokenUsageRow> _byResponse = new(StringComparer.Ordinal);
@@ -98,7 +101,21 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
         try
         {
             lock (Shared) _activeState = state;
-            return await ReadCoreAsync(since, _cacheDirectory, state, cancellationToken).ConfigureAwait(false);
+            Incomplete=false;
+            var started=DateTimeOffset.UtcNow;
+            var report=await ReadCoreAsync(since, _cacheDirectory, state, cancellationToken).ConfigureAwait(false);
+            if(!Incomplete && _defaultHome && monitorStartedAt is not null &&
+                started-_lastPreviewWrite>=TimeSpan.FromSeconds(30))
+            {
+                var cutoff=new CodexGuardian.Storage.TokenUsageVisibilityStore().ReadCutoff();
+                var midnight=new DateTimeOffset(started.ToOffset(BeijingUsage.Offset).Date,BeijingUsage.Offset);
+                if(since==(cutoff>midnight.AddDays(-7) ? cutoff : midnight.AddDays(-7)))
+                {
+                    DailyUsagePreview.Save(report,started,cutoff);
+                    _lastPreviewWrite=started;
+                }
+            }
+            return report;
         }
         finally { state.Release(); }
     }
@@ -182,6 +199,7 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
                     var result = resumed.Remove(file,out var prepared) ? prepared :
                         await ReadFileAsync(info, parseSince, checkpoint, track, cachePath, cancellationToken).ConfigureAwait(false);
                     projected=false;
+                    if(!result.Success)Incomplete=true;
                     parsed = result.Data;
                     if (result.Checkpoint is { } next) state.LiveCheckpoints[file] = next;
                     info.Refresh();
@@ -220,6 +238,7 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
+                Incomplete=true;
                 state.Files.Remove(file);
                 unchanged = false;
             }
@@ -385,6 +404,7 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
+                Incomplete=true;
                 continue;
             }
             foreach (var info in files) yield return info;
@@ -393,7 +413,7 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
 
     private sealed record FileRead(CachedSession Data, LogCheckpoint? Checkpoint, bool Success);
 
-    private static async Task<FileRead> ReadFileAsync(
+    private async Task<FileRead> ReadFileAsync(
         FileInfo file, DateTimeOffset since, LogCheckpoint? checkpoint, bool track, string? cachePath, CancellationToken cancellationToken)
     {
         var length = file.Length;
@@ -429,7 +449,16 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
                 if(parser is not null && cachePath is not null && File.Exists(cachePath))
                     lastCacheWrite=File.GetLastWriteTimeUtc(cachePath);
             }
-            parser ??= new SessionParser(path, since);
+            if(parser is null)
+            {
+                // A new session already needs a scan from byte zero. Save one
+                // checkpoint for all views, even if the seven-day reader wins
+                // the race. The merge still projects the requested interval.
+                var floor=cachePath is null ? since : _defaultHome
+                    ? new CodexGuardian.Storage.TokenUsageVisibilityStore().ReadCutoff()
+                    : DateTimeOffset.MinValue;
+                parser=new SessionParser(path,floor<since ? floor : since);
+            }
             using var reader = new TokenUsageJsonlReader(decompressed is null ? stream : decompressed);
             var incompleteRecordApplied = false;
             while (await reader.ReadLineBytesAsync(cancellationToken).ConfigureAwait(false) is { } line)
@@ -458,7 +487,7 @@ public sealed partial class CodexTokenUsageReader(string? codexHome = null, bool
             }
             return new(parser.Snapshot(length, modified), next, true);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ZstdSharp.ZstdException)
         {
             return new(new(length, modified, since, [], Path.GetFileNameWithoutExtension(path), false,
                 DateTimeOffset.MinValue, [], [], null, null), null, false);

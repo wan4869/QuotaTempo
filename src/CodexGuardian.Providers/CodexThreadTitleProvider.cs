@@ -38,7 +38,7 @@ public sealed class CodexThreadTitleProvider
 
     public async Task<IReadOnlyList<CodexThreadInfo>> ReadThreadsAsync(CancellationToken cancellationToken = default)
     {
-        var catalog = CodexSidebarCatalog.Read();
+        var catalog = CodexSidebarCatalog.ReadSettings(CodexStateThreadTitleProvider.ResolveCodexHome());
         var localThreads = catalog.ApplyPinnedState(CodexStateThreadTitleProvider.ReadThreads());
         if (localThreads.Count > 0)
         {

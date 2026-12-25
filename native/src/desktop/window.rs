@@ -399,7 +399,7 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
         match msg {
             WM_TIMER if wp == 4 => {
                 KillTimer(h, 4);
-                if s.hover == 3
+                if s.near_controls
                     && s.pressed == 0
                     && !s.hidden
                     && !s.expanded
@@ -505,7 +505,11 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
                     if id == 3 {
                         Canvas::show(h, s, null_mut());
                         if GetCapture() == h && s.host.is_none() {
-                            s.open("prepare")
+                            KillTimer(h, 4);
+                            if s.warm.is_none() {
+                                s.warm = Some(s.start_runtime(h));
+                            }
+                            SetTimer(h, 5, 3000, None);
                         }
                     }
                     if id == 0 || id >= 10 {
@@ -529,14 +533,23 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
                 } else {
                     let hit = s.hit(x, y);
                     s.hint(h, hit, x, y);
-                    if hit != s.hover {
-                        s.hover = hit;
-                        if hit == 3 && s.host.is_none() && s.warm.is_none() {
-                            SetTimer(h, 4, 90, None);
-                        } else {
-                            KillTimer(h, 4);
+                    // Start once on entry to the header. Crossing a button
+                    // boundary must not restart the delay or discard the host.
+                    let (width, _, head) = s.layout();
+                    let near = !s.hidden && x >= width - 138 && y <= head;
+                    if near != s.near_controls || hit != s.hover {
+                        if near != s.near_controls {
+                            s.near_controls = near;
+                            if near && s.host.is_none() && s.warm.is_none() {
+                                SetTimer(h, 4, 35, None);
+                            } else {
+                                KillTimer(h, 4);
+                            }
                         }
-                        Canvas::show(h, s, null_mut());
+                        if hit != s.hover {
+                            s.hover = hit;
+                            Canvas::show(h, s, null_mut());
+                        }
                         TrackMouseEvent(&mut TRACKMOUSEEVENT {
                             cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                             dwFlags: TME_LEAVE,
@@ -551,6 +564,7 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
             }
             675 => {
                 KillTimer(h, 4);
+                s.near_controls = false;
                 s.hover = 0;
                 Canvas::show(h, s, null_mut());
             }
