@@ -118,6 +118,9 @@ impl State {
             "Mode": mode, "Anchor": self.anchor(h), "Fresh": !self.stale(),
             "Hidden": self.hidden, "Muted": self.muted, "Low": self.low, "Since": self.since,
             "Observation": self.verified,
+            // A disk-only observation may paint the first frame. It never
+            // establishes the automation baseline or suppresses a live probe.
+            "Preview": if self.verified.is_null() { &self.quota } else { &Value::Null },
             "Count": self.tasks.len(),
             "Tasks": preview,
         });
@@ -138,7 +141,6 @@ impl State {
         unsafe {
             KillTimer(h, 2);
             KillTimer(h, 3);
-            KillTimer(h, 4);
             KillTimer(h, 5);
         }
         let sender = self.warm.take().unwrap_or_else(|| self.start_runtime(h));

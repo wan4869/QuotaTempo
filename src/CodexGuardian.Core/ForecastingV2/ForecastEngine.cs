@@ -190,7 +190,7 @@ public static class ForecastEngine
         notes.Add(input.Scenario == ScenarioMode.ContinueSelection && input.SelectedMode is not null
             ? "新交互/来源未知任务继续当前选择至重置；已有任务和自动后台任务保留各自模式。Token 工作量条件化于所见任务，模型改变也可能改变实际输出规模。"
             : "未指定持续模型场景，未来工作沿用各来源的历史模式组合。");
-        var budget = BudgetPolicy.Calculate(view, calibration, current, steps, newQuota, running, complete);
+        var budget = !input.Options.CalculateDailyBudget ? null : BudgetPolicy.Calculate(view, calibration, current, steps, newQuota, running, complete);
         if (budget is null && view.Input.Anchor is { } originalAnchor)
         {
             var anchorCheck = JsonBudgetAnchorStore.ResolveCandidates(new[] { originalAnchor }, input.Scope,

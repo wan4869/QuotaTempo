@@ -89,6 +89,7 @@ public sealed record ForecastOptions
     public double RecentDecayHours { get; init; } = 3;
     public double UpperWorkQuantile { get; init; } = .9;
     public double LowerWorkQuantile { get; init; } = .1;
+    public bool CalculateDailyBudget { get; init; } = true;
     public bool UseQuotaObservationModel { get; init; }
     public bool AllowPooledCostFallback { get; init; }
     public string Version { get; init; } = "quota-v2-2026-10-19";

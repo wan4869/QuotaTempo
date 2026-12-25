@@ -197,6 +197,11 @@ public sealed class ForecastCoordinator : IDisposable
             Calls = loaded.Calls.Select(c => c with { MeterSlices = c.MeterSlices.ToArray() }).ToArray(),
             Quotas = loaded.Quotas.ToArray(), Coverage = loaded.Coverage.ToArray(), Rates = loaded.Rates.ToArray() };
         // Deserializing years of anchors must not hold the UI ticket gate.
+        if(!frozen.Options.CalculateDailyBudget)
+        {
+            var view=EvidenceBuilder.Build(frozen);
+            return new(frozen,view.Epoch,0,new(null,false,false,false,null));
+        }
         var anchors = _anchors.Value;
         token.ThrowIfCancellationRequested();
         var evidence = EvidenceBuilder.Build(frozen);

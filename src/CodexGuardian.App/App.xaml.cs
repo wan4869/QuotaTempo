@@ -15,7 +15,8 @@ public partial class App : System.Windows.Application, IDisposable
 {
     internal sealed record TaskPreview(string Key,string Title,long Start,long Tokens,double? Hit,double? Rate);
     internal sealed record WidgetSnapshot(System.Text.Json.JsonElement Observation,int Count,TaskPreview[] Tasks,
-        string Mode,string Anchor,bool Fresh,bool Hidden,bool Muted,bool Low,long Since);
+        string Mode,string Anchor,bool Fresh,bool Hidden,bool Muted,bool Low,long Since,System.Text.Json.JsonElement Preview);
+    internal QuotaSnapshot? PanelPreview {get;private set;}
     internal WidgetSnapshot? StartupWidget {get;private set;}
     private bool _returnToWidget;
     private bool _openingFromWidget;
@@ -94,7 +95,7 @@ public partial class App : System.Windows.Application, IDisposable
         _returnToWidget=e.Args.Contains("--ui-host") && mode is not null;
         var commands=_returnToWidget ? new System.IO.StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8) : null;
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        var launch=commands?.ReadLineAsync();
+        var launch=commands is null ? null : Task.Run(commands.ReadLine);
         var prices=Task.Run(ModelPriceSync.Load);
         Settings = SettingsStore.Load();
         Localization.Apply(Settings.LanguageCode);
@@ -145,11 +146,18 @@ public partial class App : System.Windows.Application, IDisposable
         if(!_returnToWidget && Settings.FollowCodex)FollowCodexRegistration.TryApply(true);
 
         MainWindow ??= new MainWindow();
-        ((MainWindow)MainWindow).WatchSessions();
         var quick=_returnToWidget && mode=="quick";
+        if(quick && initialQuota is null && StartupWidget is {} widget)
+        {
+            var source=widget.Preview.ValueKind==System.Text.Json.JsonValueKind.Object ? widget.Preview : widget.Observation;
+            if(source.ValueKind==System.Text.Json.JsonValueKind.Object &&
+               AutoPauseService.ParseObservation(source.GetRawText()) is {} preview &&
+               preview.Weekly?.ResetsAt>DateTimeOffset.UtcNow &&
+               preview.GetTargets().All(t=>t.Window.ResetsAt>DateTimeOffset.UtcNow))
+                PanelPreview=preview;
+        }
         if(initialQuota is not null)((MainWindow)MainWindow).ViewModel.RestoreDisplay(initialQuota,
             quick && StartupWidget?.Fresh==true);
-        if(quick)((MainWindow)MainWindow).ViewModel.PreloadUsage(Settings.HighResponseTokenThreshold);
         _miniWindow??=new MiniQuotaWindow(this,(MainWindow)MainWindow,_returnToWidget);
         _openingFromWidget=_returnToWidget && mode=="quick";
         // A panel host uses the mini window only for receipt ownership and
@@ -162,7 +170,6 @@ public partial class App : System.Windows.Application, IDisposable
         else _miniWindow.ShowDocked();
         if(_returnToWidget && StartupWidget?.Muted==true)SetReceiptBatchMuted(true);
         if(_returnToWidget && StartupWidget?.Hidden==true)HideMainWindow();
-        await prices;
         if(mode=="settings")_=Dispatcher.BeginInvoke(()=>ShowSettings());
         else if(dashboard)_=Dispatcher.BeginInvoke(ShowDashboard);
 
@@ -195,6 +202,14 @@ public partial class App : System.Windows.Application, IDisposable
                 else if(args.Button==Forms.MouseButtons.Right)Dispatcher.BeginInvoke(()=>{if(_trayMenu is { } menu){menu.Placement=System.Windows.Controls.Primitives.PlacementMode.MousePoint;menu.IsOpen=true;}});
             };
         }
+        // Allow WPF to present the resident snapshot before touching session
+        // directories or starting the live reader on a cold launch.
+        if(quick)await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Loaded);
+        if(IsShuttingDown)return;
+        ((MainWindow)MainWindow).WatchSessions();
+        if(quick)((MainWindow)MainWindow).ViewModel.PreloadUsage(Settings.HighResponseTokenThreshold);
+        await prices;
+        if(IsShuttingDown)return;
         CodexAppServerConnection.Shared.Updated += AppServer_Updated;
         TaskShutdown.CountdownStarted+=()=>TaskShutdownPanel.ShowCountdown(TaskShutdown);
         _trayTimer.Tick+=async (_,_)=>
@@ -207,13 +222,12 @@ public partial class App : System.Windows.Application, IDisposable
         };_trayTimer.Start();
         _=Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,async ()=>
         {
-            if(quick && initialQuota is not null && _trayPanel?.IsVisible==true &&
-                Settings.EnablePersonalizedAnalysis && !(Settings.HiddenTraySections??[]).Contains("budget"))
-                DailyBudget.PreloadHistory();
             _=RefreshRatesOnScheduleAsync();
             _=RefreshPricesAsync();
             await ((MainWindow)MainWindow).StartMonitoringAsync();
             _monitorReady=true;
+            PanelPreview=null;
+            _trayPanel?.RefreshView();
         });
         if(e.Args.Contains("--tray-panel",StringComparer.OrdinalIgnoreCase)) _=Dispatcher.BeginInvoke(ShowMainWindow);
     }
@@ -345,10 +359,14 @@ public partial class App : System.Windows.Application, IDisposable
                     if(!_panelRequested){if(!_returnToWidget)_miniWindow.ShowDocked();break;}
                     if(_returnToWidget)_miniWindow.PrepareAnchor(_residentCenter);
                     else _miniWindow.Hide();
-                    _trayPanel.ShowBelow(_miniWindow,true,_residentCenter);
+                    var fromWidget=_openingFromWidget;
+                    _trayPanel.ShowBelow(_miniWindow,!fromWidget,_residentCenter);
                     _openingFromWidget=false;
                     PublishResidentState();
-                    await WindowTransition.AnimateAsync(_trayPanel,true,Settings.ReduceMotion);
+                    // The cold handoff already waits for the host. Do not begin
+                    // another transparent frame and fade from zero on top of it.
+                    if(!fromWidget)await WindowTransition.AnimateAsync(_trayPanel,true,Settings.ReduceMotion);
+                    else await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Loaded);
                     if(transitionVersion!=_panelTransitionVersion)break;
                     System.Windows.Input.Mouse.Synchronize();
                     if(_returnToWidget && _dashboardWindow is null)
@@ -369,8 +387,6 @@ public partial class App : System.Windows.Application, IDisposable
                     }
                     if(transitionVersion!=_panelTransitionVersion)break;
                     System.Windows.Input.Mouse.Synchronize();
-                    if(_returnToWidget && _dashboardWindow is null)
-                        _=Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle,PrepareDashboard);
                 }
             }
         }

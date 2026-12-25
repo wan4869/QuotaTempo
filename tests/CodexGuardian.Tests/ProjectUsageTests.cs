@@ -94,6 +94,59 @@ public class ProjectUsageTests
     }
 
     [Fact]
+    public void GlobalDatabaseMovesExistingThreadsBetweenProjectsWithoutChangingTheirWorkingDirectory()
+    {
+        var home=Directory.CreateDirectory(Path.Combine(TestPaths.Root,"membership",Guid.NewGuid().ToString("N"))).FullName;
+        File.WriteAllText(Path.Combine(home,".codex-global-state.json"),"""
+            {"local-projects":{"earlier":{"name":"Earlier","rootPaths":["D:/before"]}},
+             "thread-project-assignments":{"t":{"projectKind":"local","projectId":"earlier"}}}
+            """);
+        object? Invoke(string name,params object?[] args)=>typeof(CodexStateThreadTitleProvider)
+            .GetMethod(name,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.Invoke(null,args);
+        object?[] open=[Path.Combine(home,"state_5.sqlite"),nint.Zero,6,nint.Zero];
+        Assert.Equal(0,(int)Invoke("SqliteOpen",open)!);
+        var handle=(nint)open[1]!;
+        void Sql(string command)
+        {
+            object?[] args=[handle,command,-1,nint.Zero,nint.Zero];
+            Assert.Equal(0,(int)Invoke("SqlitePrepare",args)!);
+            var stmt=(nint)args[3]!;
+            try{Assert.Equal(101,(int)Invoke("SqliteStep",stmt)!);}
+            finally{Invoke("SqliteFinalize",stmt);}
+        }
+        try
+        {
+            Sql("CREATE TABLE projects(id TEXT,name TEXT,position INTEGER)");
+            Sql("CREATE TABLE project_roots(project_id TEXT,position INTEGER,path TEXT)");
+            Sql("INSERT INTO projects VALUES('earlier','Earlier',1),('now','New',0)");
+            Sql($"ATTACH DATABASE '{Path.Combine(home,".codex-global-state.sqlite").Replace("'","''")}' AS prefs");
+            Sql("CREATE TABLE prefs.settings(scope TEXT,key TEXT,value TEXT)");
+            Sql("""
+                INSERT INTO prefs.settings VALUES
+                ('global','app-server-project-id-by-legacy-project-id-by-host','{"local:host":{"legacy":"now"}}'),
+                ('global','thread-project-assignments','{"t":{"projectKind":"local","projectId":"legacy"},"u":{"projectKind":"local","projectId":"legacy"}}'),
+                ('other','thread-project-assignments','{}')
+                """);
+            CodexThreadInfo[] threads=[new("t","One",WorkingDirectory:"C:/other"),new("u","Two",WorkingDirectory:"E:/elsewhere")];
+            var first=CodexSidebarCatalog.Read(home);
+            var index=CodexUsageIndex.Build(new([]),threads,first);
+            Assert.Equal(2,index.Projects.Single(x=>x.Key=="now").Tasks.Count);
+            Sql("BEGIN EXCLUSIVE");
+            var cached=CodexSidebarCatalog.Read(home);
+            Assert.True(cached.UsingSavedProjects);
+            Assert.Equal("now",cached.ProjectFor(threads[0])?.Id);
+            Sql("ROLLBACK");
+            Sql("""UPDATE prefs.settings SET value='{"u":{"projectKind":"local","projectId":"earlier"}}' WHERE key='thread-project-assignments' AND scope='global'""");
+            var second=CodexSidebarCatalog.Read(home);
+            Assert.False(first.Matches(second));
+            Assert.Null(second.ProjectFor(threads[0]));
+            Assert.Equal("earlier",second.ProjectFor(threads[1])?.Id);
+            Assert.Equal("now",first.ProjectFor(threads[1])?.Id);
+        }
+        finally{Invoke("SqliteClose",handle);}
+    }
+
+    [Fact]
     public void MigratedProjectListTracksSqliteOnlyChangesIncludingEmptyAndOffline()
     {
         var home=Directory.CreateDirectory(Path.Combine(TestPaths.Root,"projects",Guid.NewGuid().ToString("N"))).FullName;

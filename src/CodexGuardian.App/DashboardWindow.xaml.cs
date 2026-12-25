@@ -64,11 +64,12 @@ public partial class DashboardWindow : Window, IDisposable
     private int _insightRevision;
     private int _speedRevision;
     private bool _speedsDirty=true;
-    private Func<Task>? _deferredModels;
-    private bool _modelsPrimed;
+    private Func<Task>? _deferredForecast;
     private TaskQuotaUsage _taskQuota=new();
+    private TaskQuotaUsage _cycleQuota=new();
     private QuotaWindow? _taskQuotaWeekly;
     private IReadOnlyList<TurnOutputSpeed> _outputSpeeds=[];
+    private ILookup<(string Session,string? Turn),TurnOutputSpeed>? _speedsByTurn;
     private IReadOnlyList<CodexWorkSession> _speedSessions=[];
     private int? _lastLiveWorkingTasks;
     private QuotaSnapshot? _currentSnapshot;
@@ -267,13 +268,14 @@ public partial class DashboardWindow : Window, IDisposable
         _taskQuotaRows=null;
         _taskQuotaEntries=null;
         _taskQuota=new();
+        _cycleQuota=new();
         _dailyQuota=new Dictionary<DateOnly,ObservedDailyQuota>();
         _speedRevision++;
         _speedsDirty=true;
-        _modelsPrimed=false;
-        _deferredModels=null;
+        _deferredForecast=null;
         _speedSessions=[];
         _outputSpeeds=[];
+        _speedsByTurn=null;
         _threads=[];
         _sidebarCatalog=new();
         ProjectContextRows.ItemsSource=ReasoningUsageRows.ItemsSource=TurnUsageRows.ItemsSource=null;
@@ -391,9 +393,9 @@ public partial class DashboardWindow : Window, IDisposable
             if(IsLoaded)_=RefreshProjectsAsync();
             if(_speedsDirty && !_suspended && _rawTokenUsage is not null)_=UpdateOutputSpeedsAsync(true);
         }
-        if(ReferenceEquals(tab,ForecastTab) && !_suspended && _deferredModels is {} prepare)
+        if(ReferenceEquals(tab,ForecastTab) && !_suspended && _deferredForecast is {} prepare)
         {
-            _deferredModels=null;
+            _deferredForecast=null;
             _=prepare();
         }
         if(DashboardTabs.Template?.FindName("DashboardSettings",DashboardTabs) is System.Windows.Controls.Button settingsAction)settingsAction.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty,ReferenceEquals(tab,SettingsTab)?"TabSelected":"PreviewRail");
@@ -413,7 +415,6 @@ public partial class DashboardWindow : Window, IDisposable
             app.DailyBudget.CachedFor(snapshot,main.ViewModel.CurrentModel) is {} cached &&
             cached.Publication.Scope.Account==CodexAccountScope.Current)
         {
-            ApplyTodayBudgetVisuals(cached,true);
             ApplyForecastVisual(cached,true);
         }
         if(WindowState!=WindowState.Minimized)await LoadDataAsync();
@@ -757,12 +758,17 @@ public partial class DashboardWindow : Window, IDisposable
         if(!_speedsDirty && !recordsChanged && _speedSessions.SequenceEqual(sessions))return;
         var revision=++_speedRevision;
         var report=_tokenUsage;
-        var speeds=await Task.Run(()=>RecordedOutputSpeed.Turns(report.Rows,sessions,DateTimeOffset.Now)
-            .Select(turn=>turn with {TaskLabel=report.LabelFor(turn.SessionId,turn.TaskLabel)}).ToArray());
+        var (speeds,byTurn)=await Task.Run(()=>
+        {
+            var values=RecordedOutputSpeed.Turns(report.Rows,sessions,DateTimeOffset.Now)
+                .Select(turn=>turn with {TaskLabel=report.LabelFor(turn.SessionId,turn.TaskLabel)}).ToArray();
+            return (values,values.ToLookup(turn=>(turn.SessionId,turn.TurnId)));
+        });
         if(_disposed || revision!=_speedRevision || !ReferenceEquals(report,_tokenUsage))return;
         _speedsDirty=false;
         _speedSessions=sessions;
         _outputSpeeds=speeds;
+        _speedsByTurn=byTurn;
         if(!_disposed && !_taskSidebarDirty && TasksTab.IsSelected && CallHistoryDetails.Visibility==Visibility.Visible)
         {RenderSelectedSpeeds();RenderTurns();}
         else _taskSidebarDirty=true;
@@ -787,11 +793,18 @@ public partial class DashboardWindow : Window, IDisposable
         var attributionChanged=historyChanged || !ReferenceEquals(rows,_taskQuotaRows) || singleAccount!=_taskQuotaSingleAccount;
         if(!attributionChanged && _summaryDate==today && _summaryModel==current?.Model && _taskQuotaWeekly==_currentSnapshot?.Weekly)return;
         var weekly=_currentSnapshot?.Weekly;
-        if (attributionChanged)
+        var refreshAttribution=attributionChanged || _taskQuotaWeekly!=weekly;
+        if (refreshAttribution)
         {
-            (_taskQuota,_dailyQuota)=await Task.Run(()=>
-                (TaskQuotaUsage.Calculate(rows,singleAccount ? entries : []),
-                 historyChanged ? QuotaObservations.Daily(entries,BeijingUsage.Offset) : _dailyQuota), _lifetime.Token);
+            var observed=_currentSnapshot?.WeeklyObservedAt;
+            (_taskQuota,_dailyQuota,_cycleQuota)=await Task.Run(()=>
+            {
+                var current=singleAccount && weekly is not null && observed is {} at && weekly.ResetsAt>DateTimeOffset.UtcNow
+                    ? ModelQuotaUsage.AttributeCurrentCycle(rows.Where(row=>row.Timestamp>=weekly.ResetsAt.AddMinutes(-weekly.WindowMinutes)
+                        && row.Timestamp<=at).ToArray(),entries,weekly,at) : new TaskQuotaUsage();
+                return (attributionChanged ? TaskQuotaUsage.Calculate(rows,singleAccount ? entries : []) : _taskQuota,
+                    historyChanged ? QuotaObservations.Daily(entries,BeijingUsage.Offset) : _dailyQuota,current);
+            }, _lifetime.Token);
         }
         _taskQuotaWeekly=weekly;
         _summaryDate = today;
@@ -800,9 +813,18 @@ public partial class DashboardWindow : Window, IDisposable
         _taskQuotaRows=rows;
         if(historyChanged)_taskQuotaEntries=entries;
         _taskQuotaSingleAccount=singleAccount;
-        if(attributionChanged && !_disposed && !_taskSidebarDirty && _selectedDetailTask is not null)
+        if(refreshAttribution && !_disposed && !_taskSidebarDirty && _selectedDetailTask is not null)
         {
-            if(TasksTab.IsSelected)ShowSelectedTask(_selectedDetailTask);
+            if(TasksTab.IsSelected)
+            {
+                ShowTaskQuota(_selectedDetailTask);
+                if(attributionChanged)
+                {
+                    DisplayTaskModels(_selectedDetailTask);
+                    TaskHistoryChart.SetScopedReport(new(_selectedDetailTask.Rows??[]),_taskQuota);
+                    RenderTurns();
+                }
+            }
             else _taskSidebarDirty=true;
         }
     }
@@ -817,10 +839,6 @@ public partial class DashboardWindow : Window, IDisposable
         if (parts.Length < 3 || parts[2].Length == 0) return id;
         return $"GPT-{parts[1]} {char.ToUpperInvariant(parts[2][0])}{parts[2][1..]}";
     }
-
-    private static string QuotaValueText(double? points) => points is {} p
-        ? Localization.Pick($"约占周额度 {PointValue(p)}", $"~{PointValue(p)} of weekly quota")
-        : Localization.Pick("额度待匹配", "Quota pending");
 
     private static string PointValue(double value) => value is > 0 and < .005 ? "< 0.01%" : $"{value:0.##}%";
 
@@ -853,15 +871,17 @@ public partial class DashboardWindow : Window, IDisposable
         TodayApiValue.ToolTip = Localization.Pick("本机今日全部模型的 API 参考价值。", "API equivalent of all local models today. ") + CostDisplay.Basis;
     }
 
-    private string TaskQuotaText(IEnumerable<TokenUsageRow> rows)
+    private static string TaskQuotaText(IEnumerable<TokenUsageRow> rows,TaskQuotaUsage attribution)
     {
-        var quota=_taskQuota.ForRows(rows);
+        var quota=attribution.ForRows(rows);
         return quota.Points is { } points ? Localization.Pick($"已匹配区间估算消耗 {points:0.##} 个周额度百分点",$"Matched-interval estimate: {points:0.##} weekly quota points") :
             Localization.Pick("额度消耗：尚无可匹配观测区间","Quota usage: no matching observations");
     }
-    private string TurnSpeedText(TaskTurnUsage turn)
+    private static string TurnSpeedText(TaskTurnUsage turn,ILookup<(string Session,string? Turn),TurnOutputSpeed>? lookup)
     {
-        var speeds=_outputSpeeds.Where(speed=>turn.Rows.Any(row=>row.SessionId==speed.SessionId && (row.TurnId==speed.TurnId || row.RootTurnId==speed.TurnId))).ToArray();
+        var speeds=lookup is null ? Array.Empty<TurnOutputSpeed>() :
+            turn.Rows.SelectMany(row=>new[]{(row.SessionId,row.TurnId),(row.SessionId,row.RootTurnId)})
+                .Distinct().SelectMany(key=>lookup[key]).ToArray();
         return speeds.Length>0 ? Localization.Pick($"平均输出 {speeds.Sum(speed=>speed.OutputTokens)/speeds.Sum(speed=>speed.Seconds):0.0} Token/s",$"Average output {speeds.Sum(speed=>speed.OutputTokens)/speeds.Sum(speed=>speed.Seconds):0.0} Token/s") :
             Localization.Pick("平均输出：时长未记录","Average output: timing unavailable");
     }
@@ -899,7 +919,7 @@ public partial class DashboardWindow : Window, IDisposable
     private void ApplyTokenPresentation(TokenPresentation presentation)
     {
         var report=presentation.Report;var today=presentation.Today;
-        TodayTokenValue.Text = NumberDisplay.Compact(today.TotalTokens);PreviewTodayUsed.Text=Localization.Pick("今日已用 ", "Used today ") + TodayTokenValue.Text + " Token";
+        TodayTokenValue.Text = NumberDisplay.Compact(today.TotalTokens);
         TodayTokenValue.ToolTip=NumberDisplay.Format(today.TotalTokens)+" Token";
         var change=presentation.TodayChange;
         TodayTokenChange.Text=change.Percent is {} percent
@@ -983,8 +1003,8 @@ public partial class DashboardWindow : Window, IDisposable
         _updatingSidebar = true;
         UsageSidebar.ItemsSource = _sidebarNodes;
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,()=>_updatingSidebar=false);
-        if(_rawTokenUsage is not null)ShowSidebarNode(selected);
-        else ShowPendingSelection(selected);
+        if(_rawTokenUsage is null)ShowPendingSelection(selected);
+        else if(preserveScroll || selected?.Key!=_detailKey || _selectedDetailTask is null)ShowSidebarNode(selected);
         TaskResultText.Text = Localization.Text("TaskResultCount", nodes.Count(node => node.TaskId is not null), _taskRows.Count);
         TaskEmptyState.Visibility = projects.Length == 0 && tasks.Length == 0 && pinned.Length+cloudPinned.Length==0 ? Visibility.Visible : Visibility.Collapsed;
         if (offset is { } position && viewer is not null)
@@ -1067,11 +1087,16 @@ public partial class DashboardWindow : Window, IDisposable
         var revision=++_insightRevision;
         var now=DateTimeOffset.UtcNow;
         var report=raw??_tokenUsage;var entries=_quotaEntries;
-        // First open prepares both halves concurrently. Later off-tab updates
-        // defer the expensive calibration until the user needs it again.
-        Task PrepareModels()=>RefreshModelTableAsync(snapshot,usageCutoff,analysisEnabled,revision,report,entries);
-        _deferredModels=ForecastTab.IsSelected || !_modelsPrimed ? null : PrepareModels;
-        var table=_deferredModels is null ? PrepareModels() : Task.CompletedTask;
+        // The usage and project views do not need calibration or a forecast.
+        _deferredForecast=null;
+        if(!ForecastTab.IsSelected)
+        {
+            _deferredForecast=()=>ApplyQuotaUsageInsight(snapshot,usageCutoff,analysisEnabled,report);
+            return;
+        }
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+        if(_disposed || revision!=_insightRevision)return;
+        var table=RefreshModelTableAsync(snapshot,usageCutoff,analysisEnabled,revision,report,entries);
         var service=(System.Windows.Application.Current as App)?.DailyBudget;
         DailyBudgetState? state;
         try
@@ -1081,7 +1106,6 @@ public partial class DashboardWindow : Window, IDisposable
                 : null;
             if(!_disposed && revision==_insightRevision)
             {
-                ApplyTodayBudgetVisuals(state,analysisEnabled,report);
                 ApplyForecastVisual(state,analysisEnabled);
             }
         }
@@ -1114,7 +1138,6 @@ public partial class DashboardWindow : Window, IDisposable
             return (Projections:projections,Totals:totals,Credits:CreditBalanceRunway.Calculate(report,snapshot?.ExtraCredits,now));
         });
         if(_disposed || revision!=_insightRevision)return;
-        _modelsPrimed=true;
         ApplyModelRemaining(target,analysisEnabled,now,models.Projections,models.Totals,models.Credits);
     }
 
@@ -1179,7 +1202,7 @@ public partial class DashboardWindow : Window, IDisposable
         ForecastVerdict.Foreground=QuotaProgressBrush(output?.Risk is RiskGrade.High or RiskGrade.Exhausted ? 15 : output?.Risk==RiskGrade.Low ? 80 : 40);
         WeeklyExhaustionValue.Text=enabled ? panel?.Exhaustion??"—" : "—";
         WeeklyExhaustionDetail.Text = !enabled ? "" : output?.Basis == "quota-observation" && output.Risk != RiskGrade.Unknown
-            ? Localization.Pick("参考历史活跃时段，Token 按当前模型折算。", "Based on past activity, with tokens estimated for the current model.")
+            ? Localization.Pick("根据历史活跃时段和额度变化估算。", "Based on past activity and observed quota changes.")
             : panel?.Basis ?? Localization.Pick("等待官方额度与调用证据", "Waiting for quota and call evidence");
         WeeklyExhaustionDetail.ToolTip=output is null ? null : string.Join("\n",new[] {panel?.Basis}.Concat(output.Notes));
         ForecastBalanceText.Text=panel?.Balance??"";
@@ -1191,33 +1214,6 @@ public partial class DashboardWindow : Window, IDisposable
     }
 
     private sealed record ForecastDayDisplay(string Date,string Remaining);
-
-    private void ApplyTodayBudgetVisuals(DailyBudgetState? state,bool analysisEnabled,TokenUsageReport? report=null)
-    {
-        var now=DateTimeOffset.UtcNow;
-        var used=state?.LocalTodayTokens??BeijingUsage.OnDate(report??_tokenUsage,BeijingUsage.Date(now),now).TotalTokens;
-        var budget=analysisEnabled ? state?.Output.Budget : null;
-        var excess=budget?.AttributionComplete==true && budget.TokensBeyondFrozenAnchor is >0;
-        BudgetUsedValue.Text=NumberDisplay.Format(used);
-        BudgetRemainingCaption.Text=excess ? Localization.Pick("超出初始建议（估算）","Above initial suggestion (estimate)") : Localization.Pick("今日建议剩余 Token","Suggested Token remaining today");
-        BudgetRemainingValue.Text=excess ? NumberDisplay.Format(budget!.TokensBeyondFrozenAnchor!.Value)
-            : budget?.RecommendedAdditionalTokens is {} tokens ? NumberDisplay.Format(tokens) : "—";
-        BudgetRemainingValue.FontSize=excess ? 36 : 32;
-        if (excess) BudgetRemainingValue.SetResourceReference(TextBlock.ForegroundProperty,"UsageRiseInk");
-        else BudgetRemainingValue.SetResourceReference(TextBlock.ForegroundProperty,"GlassInk");
-        BudgetRemainingCaption.SetResourceReference(TextBlock.ForegroundProperty,"GlassMuted");
-        BudgetUsageState.SetResourceReference(TextBlock.ForegroundProperty,"GlassMuted");
-        TodayBudgetProgress.Visibility=Visibility.Collapsed;
-        BudgetUsageState.Text=!analysisEnabled ? Localization.Text("PersonalizedAnalysisOffShort")
-            : budget is null ? state?.Panel.AdditionalBudget??Localization.Pick("正在同步额度记录","Synchronizing quota records")
-            : budget.RecommendedAdditionalPoints is {} points ? Localization.Pick($"约 {points:0.##}% 周额度 · 不限制继续使用",$"About {points:0.##}% weekly quota for new work · not a usage limit")
-            : Localization.Pick("当前模型的 Token 换算记录不足","Matched Token conversion records for the current model are unavailable");
-        RecommendedTodayValue.Text=budget is null ? "—" : state!.Panel.AdditionalBudget;
-        RecommendedTodayDetail.Visibility=Visibility.Collapsed;
-        RecommendedTodayDetail.Text=state?.Panel.Basis??"";
-        RecommendedTodayValue.ToolTip=BudgetRemainingValue.ToolTip=state is null ? null :
-            state.Panel.Basis+"\n"+state.Panel.InitialBudgetExcess+"\n"+string.Join("\n",state.Output.Notes);
-    }
 
     private void Window_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e) => SmoothWheelScroller.Handle(e);
 
@@ -1301,29 +1297,52 @@ public partial class DashboardWindow : Window, IDisposable
         var speeds=_outputSpeeds.Where(speed=>ids.Contains(speed.SessionId)).ToArray();TaskSpeedHistory.SetTurns(speeds);
         var seconds=speeds.Sum(speed=>speed.Seconds);TaskAverageSpeed.Text=seconds>0 ? $"{speeds.Sum(speed=>speed.OutputTokens)/seconds:0.0} /s" : "—";
     }
-    private void RenderTurns()
+    private int _turnRequest;
+    private async void RenderTurns()
     {
         const int pageSize=30;
-        var turns=TaskCallHistory.Turns(_selectedDetailTask?.Rows??[],_tokenUsage.LabelFor);
-        _turnPage=Math.Clamp(_turnPage,0,Math.Max(0,(turns.Count-1)/pageSize));
-        TurnPrevious.IsEnabled=_turnPage>0;TurnNext.IsEnabled=(_turnPage+1)*pageSize<turns.Count;
-        TurnPageLabel.Text=Localization.Pick($"逐轮明细 · {turns.Count} 轮 · 第 {_turnPage+1} 页",$"Turn details · {turns.Count} turns · page {_turnPage+1}");
-        TurnUsageRows.ItemsSource=turns.Skip(_turnPage*pageSize).Take(pageSize).Select((turn,index)=>new
+        var request=++_turnRequest;
+        var task=_selectedDetailTask;
+        var report=_tokenUsage;
+        var quota=_taskQuota;
+        var lookup=_speedsByTurn;
+        var requestedPage=_turnPage;
+        // A large project can contain thousands of calls in one turn. Keep
+        // grouping, pricing and row formatting off the dispatcher.
+        var result=await Task.Run(()=>
         {
-            Title=$"{turn.At.ToOffset(BeijingUsage.Offset):yyyy-MM-dd HH:mm:ss} · "+Localization.Pick($"第 {turns.Count-_turnPage*pageSize-index} 轮",$"Turn {turns.Count-_turnPage*pageSize-index}")+(_selectedDetailTask?.Id=="" ? " · "+turn.TaskLabel : ""),
-            Total=NumberDisplay.Format(turn.Total.TotalTokens)+" Token",
-            At=turn.At.ToOffset(BeijingUsage.Offset).ToString("MM-dd HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture),
-            TurnLabel=Localization.Pick($"第 {turns.Count-_turnPage*pageSize-index} 轮",$"Turn {turns.Count-_turnPage*pageSize-index}"),
-            ModelEffort=string.Join(" / ",turn.Rows.Select(row=>row.Model+" · "+(row.Effort is "" or "unknown" ? Localization.Pick("档位未记录","Effort not recorded") : row.Effort)).Distinct()),
-            Input=NumberDisplay.Compact(turn.Total.InputTokens),Cached=NumberDisplay.Compact(turn.Total.CachedInputTokens),Output=NumberDisplay.Compact(turn.Total.OutputTokens),TokenCount=NumberDisplay.Compact(turn.Total.TotalTokens),
-            Models=string.Join("\n",turn.Rows.GroupBy(row=>(row.Model,row.Effort)).Select(group=>group.Key.Model+" · "+
-                (group.Key.Effort is "" or "unknown" ? Localization.Pick("档位未记录","Effort not recorded") : group.Key.Effort)+" · "+NumberDisplay.Format(group.Sum(row=>row.Usage.TotalTokens))+" Token · "+CostDisplay.FromRows(group,currency:"CNY"))),
-            Detail=Localization.Pick($"输入 {NumberDisplay.Format(turn.Total.InputTokens)} · 缓存命中 {NumberDisplay.Format(turn.Total.CachedInputTokens)} · 输出 {NumberDisplay.Format(turn.Total.OutputTokens)} · {turn.Rows.Count} 次响应",
-                $"Input {NumberDisplay.Format(turn.Total.InputTokens)} · cache hits {NumberDisplay.Format(turn.Total.CachedInputTokens)} · output {NumberDisplay.Format(turn.Total.OutputTokens)} · {turn.Rows.Count} responses"),
-            Quota=TaskQuotaText(turn.Rows),Speed=TurnSpeedText(turn),
-            Cost=Localization.Pick("合计 ","Total ")+CostDisplay.FromRows(turn.Rows,currency:"CNY"),
-            CompactCost=CostDisplay.FromRows(turn.Rows,currency:"CNY"),CompactSpeed=TurnSpeedText(turn).Contains("未记录",StringComparison.Ordinal) || TurnSpeedText(turn).Contains("not recorded",StringComparison.OrdinalIgnoreCase) ? "—" : TurnSpeedText(turn).Replace("平均输出 ","").Replace("平均输出：","").Replace("Average output ","")
-        }).ToArray();
+            var turns=TaskCallHistory.Turns(task?.Rows??[],report.LabelFor);
+            var page=Math.Clamp(requestedPage,0,Math.Max(0,(turns.Count-1)/pageSize));
+            var items=turns.Skip(page*pageSize).Take(pageSize).Select((turn,index)=>
+            {
+                var speed=TurnSpeedText(turn,lookup);
+                var total=turn.Total;
+                var cost=CostDisplay.FromRows(turn.Rows,currency:"CNY");
+                return new
+                {
+                    Title=$"{turn.At.ToOffset(BeijingUsage.Offset):yyyy-MM-dd HH:mm:ss} · "+Localization.Pick($"第 {turns.Count-page*pageSize-index} 轮",$"Turn {turns.Count-page*pageSize-index}")+(task?.Id=="" ? " · "+turn.TaskLabel : ""),
+                    Total=NumberDisplay.Format(total.TotalTokens)+" Token",
+                    At=turn.At.ToOffset(BeijingUsage.Offset).ToString("MM-dd HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture),
+                    TurnLabel=Localization.Pick($"第 {turns.Count-page*pageSize-index} 轮",$"Turn {turns.Count-page*pageSize-index}"),
+                    ModelEffort=string.Join(" / ",turn.Rows.Select(row=>row.Model+" · "+(row.Effort is "" or "unknown" ? Localization.Pick("档位未记录","Effort not recorded") : row.Effort)).Distinct()),
+                    Input=NumberDisplay.Compact(total.InputTokens),Cached=NumberDisplay.Compact(total.CachedInputTokens),Output=NumberDisplay.Compact(total.OutputTokens),TokenCount=NumberDisplay.Compact(total.TotalTokens),
+                    Models=string.Join("\n",turn.Rows.GroupBy(row=>(row.Model,row.Effort)).Select(group=>group.Key.Model+" · "+
+                        (group.Key.Effort is "" or "unknown" ? Localization.Pick("档位未记录","Effort not recorded") : group.Key.Effort)+" · "+NumberDisplay.Format(group.Sum(row=>row.Usage.TotalTokens))+" Token · "+CostDisplay.FromRows(group,currency:"CNY"))),
+                    Detail=Localization.Pick($"输入 {NumberDisplay.Format(total.InputTokens)} · 缓存命中 {NumberDisplay.Format(total.CachedInputTokens)} · 输出 {NumberDisplay.Format(total.OutputTokens)} · {turn.Rows.Count} 次响应",
+                        $"Input {NumberDisplay.Format(total.InputTokens)} · cache hits {NumberDisplay.Format(total.CachedInputTokens)} · output {NumberDisplay.Format(total.OutputTokens)} · {turn.Rows.Count} responses"),
+                    Quota=TaskQuotaText(turn.Rows,quota),Speed=speed,
+                    Cost=Localization.Pick("合计 ","Total ")+cost,
+                    CompactCost=cost,CompactSpeed=speed.Contains("未记录",StringComparison.Ordinal) || speed.Contains("not recorded",StringComparison.OrdinalIgnoreCase) ? "—" : speed.Replace("平均输出 ","").Replace("平均输出：","").Replace("Average output ","")
+                };
+            }).ToArray();
+            return (page,count:turns.Count,items);
+        });
+        if(_disposed || _suspended || request!=_turnRequest || !ReferenceEquals(task,_selectedDetailTask))return;
+        _turnPage=result.page;
+        TurnPrevious.IsEnabled=_turnPage>0;
+        TurnNext.IsEnabled=(_turnPage+1)*pageSize<result.count;
+        TurnPageLabel.Text=Localization.Pick($"逐轮明细 · {result.count} 轮 · 第 {_turnPage+1} 页",$"Turn details · {result.count} turns · page {_turnPage+1}");
+        TurnUsageRows.ItemsSource=result.items;
     }
 
     private void ShowSelectedTask(TaskUsageDisplayRow? task)
@@ -1331,6 +1350,10 @@ public partial class DashboardWindow : Window, IDisposable
         var detailKey = task is null ? null : string.IsNullOrEmpty(task.Id) ? "scope:" + task.ProjectKey : "task:" + task.Id;
         if (_detailKey != detailKey)
         {
+            _turnRequest++;
+            TurnUsageRows.ItemsSource=null;
+            TurnPageLabel.Text="";
+            TurnPrevious.IsEnabled=TurnNext.IsEnabled=false;
             TaskDetailScroll.ScrollToTop();_turnPage=0;CallHistoryDetails.Visibility=Visibility.Visible;ContextDetails.Visibility=Visibility.Collapsed;ContextToggle.Content="查看上下文与推理档位";
             CallHistoryToggle.Content=Localization.Pick("查看调用详情","View call details");
         }
@@ -1366,10 +1389,7 @@ public partial class DashboardWindow : Window, IDisposable
         TaskQuotaLine.Visibility = Visibility.Visible;
         SelectedTaskCost.Text = Localization.Text("DeskApiLabel") + " " + CostDisplay.FromRows(task.Rows??[]);
         SelectedTaskCost.ToolTip = CostDisplay.Basis;
-        var coverage=_taskQuota.ForRows(task.Rows??[]);
-        SelectedTaskQuota.Text=QuotaValueText(coverage.Points);
-        SelectedQuotaCoverage.Text=Localization.Pick($"已匹配 {coverage.Coverage:0.#}% 的 Token",$"{coverage.Coverage:0.#}% of tokens matched");
-        SelectedQuotaCoverage.ToolTip=Localization.Pick("按官方 credit 费率、缓存与速度模式权重分配观测下降；不是官方逐任务扣费。未覆盖记录、跨设备消耗和额度取整会影响归属，未匹配不等于零。","Observed official decreases are allocated by official credit rates, cache mix and speed-mode weights. This is not official per-task billing; missing records, other devices and rounded quota readings affect attribution. Unmatched does not mean zero.");
+        ShowTaskQuota(task);
         var rows=task.Rows??[];var checkedCount=rows.Count(row=>row.RequestedModel is not null && row.ReturnedModel is not null);
         var mismatches=rows.Count(ModelVerification.IsMismatch);
         SelectedModelCheck.Text=Localization.Pick($"返回模型核验 {checkedCount}/{rows.Count} · "+(mismatches>0 ? $"{mismatches} 条标识不一致" : "未发现已核验标识不一致"),$"Returned-model checks {checkedCount}/{rows.Count} · "+(mismatches>0 ? $"{mismatches} ID mismatches" : "No mismatch among verified IDs"));
@@ -1386,6 +1406,21 @@ public partial class DashboardWindow : Window, IDisposable
             : $"{task.Total.CachedInputTokens * 100d / task.Total.InputTokens:F1}%";
         TaskCallsValue.Text = NumberDisplay.Format(task.CallCount);
         DisplayTaskModels(task);
+    }
+
+    private void ShowTaskQuota(TaskUsageDisplayRow task)
+    {
+        var coverage=_taskQuota.ForRows(task.Rows??[]);
+        var current=_cycleQuota.ForRows(task.Rows??[]);
+        SelectedTaskQuota.Text=coverage.TotalTokens==0 ? Localization.Pick("暂无用量记录","No usage recorded")
+            : current.Points is {} points && _taskQuotaWeekly?.ResetsAt>DateTimeOffset.UtcNow
+                ? Localization.Pick($"本周期约占周额度 {PointValue(points)}",$"This cycle ~{PointValue(points)} of weekly quota")
+                : Localization.Pick("本周期暂无匹配额度","No matching usage this cycle");
+        if(coverage.Points is {} total && coverage.TotalTokens>0)
+            SelectedTaskQuota.Text+=Localization.Pick($" · 累计约 {total:0.##} 个百分点",$" · ~{total:0.##} points across cycles");
+        SelectedQuotaCoverage.Text=coverage.TotalTokens==0 ? "" :
+            Localization.Pick($"累计匹配 {coverage.Coverage:0.#}% 的 Token",$"{coverage.Coverage:0.#}% of total tokens matched");
+        SelectedQuotaCoverage.ToolTip=Localization.Pick("按官方 credit 费率、缓存与速度模式权重分配观测下降；不是官方逐任务扣费。未覆盖记录、跨设备消耗和额度取整会影响归属，未匹配不等于零。","Observed official decreases are allocated by official credit rates, cache mix and speed-mode weights. This is not official per-task billing; missing records, other devices and rounded quota readings affect attribution. Unmatched does not mean zero.");
     }
 
     private void DisplayTaskModels(TaskUsageDisplayRow task)

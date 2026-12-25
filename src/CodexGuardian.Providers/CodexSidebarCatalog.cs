@@ -9,6 +9,7 @@ public sealed class CodexSidebarCatalog
 {
     private static readonly object ReadLock = new();
     private static CatalogRead? _lastRead;
+    private static readonly CodexSidebarCatalog EmptySettings=new();
     private sealed record CatalogRead(string Path, string? AccountId, DateTime ModifiedAt, long Length, CodexSidebarCatalog Catalog);
     private sealed record ProjectLabel(string Id,string Name);
     private static (string Home,CodexSavedProject[] Projects)? _latest;
@@ -20,10 +21,10 @@ public sealed class CodexSidebarCatalog
     public IReadOnlyList<string> PinnedThreadIds { get; private init; } = [];
     public bool HasPinnedState { get; private init; }
     public IReadOnlyList<PinnedChatGptConversation> ChatGptPinned { get; private init; } = [];
-    private readonly Dictionary<string, string> _assignments = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _rootHints = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _projectAliases = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _projectless = new(StringComparer.Ordinal);
+    private Dictionary<string, string> _assignments = new(StringComparer.Ordinal);
+    private Dictionary<string, string> _rootHints = new(StringComparer.Ordinal);
+    private Dictionary<string, string> _projectAliases = new(StringComparer.Ordinal);
+    private HashSet<string> _projectless = new(StringComparer.Ordinal);
 
     public static CodexSidebarCatalog Read()
     {
@@ -67,7 +68,7 @@ public sealed class CodexSidebarCatalog
         var result=(CodexSidebarCatalog)MemberwiseClone();
         result.Projects=projects;
         result._modern=true;
-        result.UsingSavedProjects=cached;
+        result.UsingSavedProjects=cached || UsingSavedProjects;
         return result;
     }
 
@@ -85,7 +86,49 @@ public sealed class CodexSidebarCatalog
     private static bool SameMap(Dictionary<string,string> a,Dictionary<string,string> b)=>
         a.Count==b.Count && a.All(x=>b.TryGetValue(x.Key,out var value) && value==x.Value);
 
+    private sealed record Membership(string Path,CodexSidebarCatalog Legacy,Dictionary<string,string> Values,CodexSidebarCatalog Catalog);
+    private static Membership? _membership;
+
     internal static CodexSidebarCatalog ReadSettings(string home)
+    {
+        lock(ReadLock)
+        {
+            var legacy=ReadLegacySettings(home);
+            var path=Path.Combine(home,".codex-global-state.sqlite");
+            if(!File.Exists(path))return legacy;
+            var previous=_membership is {} last && last.Path==path && ReferenceEquals(last.Legacy,legacy)
+                ? last : null;
+            var values=CodexStateThreadTitleProvider.ReadProjectSettings(path);
+            if(values is not null)
+            {
+                if(!values.ContainsKey("thread-project-assignments") &&
+                   !values.ContainsKey("app-server-project-id-by-legacy-project-id-by-host"))return legacy;
+                if(previous is {} saved && SameMap(values,saved.Values))return saved.Catalog;
+                try
+                {
+                    var json=JsonSerializer.Serialize(values.ToDictionary(p=>p.Key,p=>JsonSerializer.Deserialize<JsonElement>(p.Value)));
+                    var latest=Parse(json,legacy.ModifiedAt);
+                    var result=new CodexSidebarCatalog
+                    {
+                        Projects=legacy.Projects,ModifiedAt=legacy.ModifiedAt,_migrated=legacy._migrated,
+                        ChatGptPinned=legacy.ChatGptPinned,HasPinnedState=latest.HasPinnedState || legacy.HasPinnedState,
+                        PinnedThreadIds=latest.HasPinnedState ? latest.PinnedThreadIds : legacy.PinnedThreadIds,
+                        _assignments=latest._assignments,_projectAliases=latest._projectAliases,
+                        _rootHints=values.ContainsKey("thread-workspace-root-hints") ? latest._rootHints : legacy._rootHints,
+                        _projectless=latest._projectless
+                    };
+                    _membership=new(path,legacy,values,result);
+                    return result;
+                }
+                catch(Exception e) when(e is JsonException or InvalidOperationException or KeyNotFoundException) { }
+            }
+            var fallback=(CodexSidebarCatalog)(previous?.Catalog ?? legacy).MemberwiseClone();
+            fallback.UsingSavedProjects=true;
+            return fallback;
+        }
+    }
+
+    private static CodexSidebarCatalog ReadLegacySettings(string home)
     {
         lock(ReadLock)
         {
@@ -102,7 +145,7 @@ public sealed class CodexSidebarCatalog
                         tokens.TryGetProperty("account_id",out var id) && id.ValueKind==JsonValueKind.String)accountId=id.GetString();
                 }
                 if(previous?.AccountId!=accountId)previous=null;
-                if(!file.Exists)return previous?.Catalog ?? new();
+                if(!file.Exists)return previous?.Catalog ?? EmptySettings;
                 if(previous is not null && previous.ModifiedAt==file.LastWriteTimeUtc && previous.Length==file.Length)
                     return previous.Catalog;
                 var catalog=Parse(ReadSharedText(file.FullName),file.LastWriteTimeUtc,accountId);
@@ -111,7 +154,7 @@ public sealed class CodexSidebarCatalog
             }
             catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException)
             {
-                return previous?.Catalog ?? new();
+                return previous?.Catalog ?? EmptySettings;
             }
         }
     }

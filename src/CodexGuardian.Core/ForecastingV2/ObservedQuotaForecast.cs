@@ -247,7 +247,7 @@ public static class ObservedQuotaForecast
         }
         var newQuota = demand.Select(step => step.QuotaDemand).ToArray();
         var calibration=new CalibrationResult(new Dictionary<string,CostFactor>(),[],[],0,0);
-        var budget=BudgetPolicy.Calculate(view,calibration,current,demand,newQuota,
+        var budget=!view.Input.Options.CalculateDailyBudget ? null : BudgetPolicy.Calculate(view,calibration,current,demand,newQuota,
             Enumerable.Repeat(Bands.Zero,demand.Length).ToArray(),[]);
         var risk=exhausted.HasValue ? RiskGrade.High : pressure.HasValue ? RiskGrade.Watch : RiskGrade.Low;
         var notes=new[]{
